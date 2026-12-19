@@ -54,7 +54,7 @@ pub fn initialize(home: &Path) -> anyhow::Result<Connection> {
     db.execute_batch("PRAGMA journal_mode=WAL;")?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    anyhow::ensure!(version <= 14, "Unsupported database version: {version}");
+    anyhow::ensure!(version <= 15, "Unsupported database version: {version}");
     if version < 1 {
         tx.execute_batch(
             "CREATE TABLE sessions(id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -161,6 +161,11 @@ pub fn initialize(home: &Path) -> anyhow::Result<Connection> {
         tx.execute_batch("CREATE TABLE pairing_codes(digest BLOB PRIMARY KEY,expires INTEGER NOT NULL);
                 CREATE TABLE clients(id TEXT PRIMARY KEY,name TEXT NOT NULL,digest BLOB NOT NULL UNIQUE,created INTEGER NOT NULL DEFAULT(unixepoch()));
                 PRAGMA user_version=14;")?;
+    }
+    if version < 15 {
+        tx.execute_batch("CREATE INDEX session_names ON events(seq) WHERE data->>'type'='session_name';
+                CREATE INDEX user_models ON events(seq) WHERE data->>'type'='user' AND data->>'steering' IS NOT 1;
+                PRAGMA user_version=15;")?;
     }
     tx.commit()?;
     Ok(db)

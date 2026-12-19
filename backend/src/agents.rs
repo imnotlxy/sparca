@@ -16,6 +16,19 @@ pub fn children(db: &Connection) -> Result<Vec<Value>> {
 #[derive(serde::Deserialize)]
 pub struct Cursor {
     after: Option<Uuid>,
+    #[serde(default)]
+    since: i64,
+}
+
+pub fn last_model(db: &Connection) -> Result<Option<Value>> {
+    Ok(db
+        .query_row(
+            "SELECT json_object('model',data->>'model','level',data->>'level') FROM events
+         WHERE data->>'type'='user' AND data->>'steering' IS NOT 1 ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 pub async fn list(
@@ -31,7 +44,14 @@ pub async fn list(
         return Ok(Json(Value::Null));
     }
     let version = *changes.borrow();
-    app.db(move |db| Ok(Json(json!({"version":version,"agents":children(db)?}))))
+    app.db(move |db| {
+        let (since,names):(i64,Value) = db.query_row(
+            "SELECT coalesce(max(seq),?1),json_group_object(session,data->>'name') FROM events
+             WHERE seq>?1 AND data->>'type'='session_name'",
+            [cursor.since], |r|Ok((r.get(0)?,r.get(1)?)),
+        )?;
+        Ok(Json(json!({"version":version,"agents":children(db)?,"names":names,"since":since,"lastModel":last_model(db)?})))
+    })
         .await
 }
 

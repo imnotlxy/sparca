@@ -60,9 +60,9 @@ pub async fn metrics(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Jso
                 SELECT seq,data,data->>'cost' cost FROM events WHERE session=? AND data->>'type'='usage'
              )
              SELECT CASE WHEN count(cost)=count(*) THEN sum(cost) END,
-                    (SELECT data->>'context' FROM usage ORDER BY seq DESC LIMIT 1),
+                    (SELECT data->>'context' FROM usage WHERE data->>'purpose' IS NOT 'title' ORDER BY seq DESC LIMIT 1),
                     (SELECT 1000.0*(data->>'output')/nullif(data->>'elapsed',0)
-                     FROM usage ORDER BY seq DESC LIMIT 1) FROM usage",
+                     FROM usage WHERE data->>'purpose' IS NOT 'title' ORDER BY seq DESC LIMIT 1) FROM usage",
             [id.to_string()], |r| Ok(json!({
                 "cost":r.get::<_,Option<f64>>(0)?,
                 "context":r.get::<_,Option<f64>>(1)?,
