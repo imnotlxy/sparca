@@ -14,7 +14,7 @@ fn store(db: &Connection, c: &mut Value) -> anyhow::Result<()> {
             let url = reqwest::Url::parse(&host)?;
             ensure!(
                 url.scheme() == "https" && url.username().is_empty() && url.password().is_none(),
-                "MCP bearer credentials require HTTPS"
+                "MCP credentials require HTTPS"
             )
         }
         Some("header") => {
