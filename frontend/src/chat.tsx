@@ -25,7 +25,7 @@ import {
   Terminal,
   Zap,
 } from "lucide-react";
-import { Form, Logo, Menu } from "./common";
+import { Form, GitIdentityForm, Logo, Menu } from "./common";
 import { ReviewPanel, Diff } from "./review";
 import { Button } from "./ui/button";
 import {
@@ -446,6 +446,10 @@ function Composer({
   const path = `sessions/${session.id}/runs/`;
   async function send() {
     if (!ready) return;
+    if (!useApp.getState().gitIdentity) {
+      show(<GitIdentityForm onSend={send} />);
+      return;
+    }
     setSending(true);
     setError("");
     try {

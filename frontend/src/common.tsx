@@ -8,7 +8,7 @@ import {
   DropdownMenuItem,
 } from "./ui/dropdown-menu";
 import { Button } from "./ui/button";
-import { close, show, useT } from "./store";
+import { close, show, update, useApp, useT } from "./store";
 
 export const actionLabels = (t: ReturnType<typeof useT>) => ({
   create_issue: t("Create issue", "创建 Issue"),
@@ -68,6 +68,48 @@ export function Form({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+export function GitIdentityForm({ onSend }: { onSend?: () => void }) {
+  const t = useT();
+  const identity = useApp((s) => s.gitIdentity);
+  return (
+    <Form
+      title={t("Git commit identity", "Git 提交身份")}
+      action={onSend && t("Save and send", "保存并发送")}
+      onSave={(data) => {
+        const name = String(data.get("name")).trim();
+        const email = String(data.get("email")).trim();
+        update({ gitIdentity: { name, email } });
+        close();
+        onSend?.();
+      }}
+    >
+      <p>
+        {t(
+          "Git records this name and email in commits across all sessions.",
+          "所有会话的 Git 提交都会记录此用户名和邮箱。",
+        )}
+      </p>
+      <label>
+        {t("User name", "用户名")}
+        <input
+          name="name"
+          required
+          pattern={String.raw`(?=.*\S)[^<>\p{Cc}]+`}
+          defaultValue={identity?.name}
+        />
+      </label>
+      <label>
+        {t("Email", "邮箱")}
+        <input
+          name="email"
+          type="email"
+          required
+          defaultValue={identity?.email}
+        />
+      </label>
+    </Form>
   );
 }
 export function Remove({

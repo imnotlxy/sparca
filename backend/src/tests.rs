@@ -6,6 +6,41 @@ use axum::{
 use tempfile::tempdir;
 use tower::ServiceExt;
 
+#[test]
+fn git_identity_is_required_and_sets_author_and_committer() {
+    for identity in [
+        Value::Null,
+        json!({"name":"  ","email":"dev@example.org"}),
+        json!({"name":"Dev","email":""}),
+        json!({"name":"Dev\ncommand","email":"dev@example.org"}),
+        json!({"name":"Dev","email":"invalid"}),
+    ] {
+        assert!(runs::git_config(&identity).is_err());
+    }
+    let dir = tempdir().unwrap();
+    let config =
+        runs::git_config(&json!({"name":"李 O'Neil","email":"dev+git@example.org"})).unwrap();
+    for role in ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"] {
+        let output = std::process::Command::new("git")
+            .current_dir(dir.path())
+            .env_clear()
+            .env("HOME", dir.path())
+            .envs(
+                config
+                    .iter()
+                    .map(|v| (v["key"].as_str().unwrap(), v["value"].as_str().unwrap())),
+            )
+            .args(["var", role])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .starts_with("李 O'Neil <dev+git@example.org> ")
+        );
+    }
+}
+
 fn test_app(home: &std::path::Path) -> App {
     let app = App::open(home).unwrap();
     app.connect()

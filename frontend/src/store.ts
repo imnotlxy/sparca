@@ -141,6 +141,7 @@ type State = {
   envs: Environment[];
   sessions: Session[];
   instructions: string;
+  gitIdentity?: { name: string; email: string };
   containerTtlDays: number;
   cacheRoot: string;
 };
@@ -219,6 +220,7 @@ const keys = [
   "color",
   "zh",
   "instructions",
+  "gitIdentity",
   "containerTtlDays",
   "cacheRoot",
   "services",
