@@ -1,0 +1,152 @@
+use super::*;
+use axum::extract::Query;
+use rusqlite::TransactionBehavior::Immediate;
+use serde::Deserialize;
+use std::time::Duration;
+
+impl App {
+    pub async fn start(&self, id: Uuid, run: Uuid, prompt: Value) -> Result<bool> {
+        let started = self
+            .db(move |db| {
+                let tx = db.transaction_with_behavior(Immediate)?;
+                let id = id.to_string();
+                let run = run.to_string();
+                if tx
+                    .prepare("SELECT 1 FROM events WHERE run=?1 AND session=?2 AND data=?3")?
+                    .exists(params![run, id, prompt])?
+                {
+                    return Ok(false);
+                }
+                let session: Value = tx.query_row(
+                    "SELECT r.data FROM sessions s JOIN sessions r ON r.id=s.root WHERE s.id=?",
+                    [&id],
+                    |r| r.get(0),
+                )?;
+                if prompt["steering"] == true
+                    && tx.execute(
+                        "DELETE FROM steering WHERE id=? AND session=?",
+                        params![run, id],
+                    )? == 0
+                {
+                    return Ok(false);
+                }
+                if session["archived"] == true
+                    || tx.execute(
+                        "INSERT OR IGNORE INTO runs VALUES(?1,?2,'running')",
+                        params![run, id],
+                    )? == 0
+                {
+                    return Err(Error::conflict());
+                }
+                tx.execute(
+                    "INSERT INTO events(session,run,data) VALUES(?,?,?)",
+                    params![id, run, prompt],
+                )?;
+                tx.commit()?;
+                Ok(true)
+            })
+            .await?;
+        self.changes.send_replace(run);
+        self.activity.send_replace(Uuid::new_v4());
+        Ok(started)
+    }
+    pub async fn append(&self, run: Uuid, event: Value) -> Result<()> {
+        self.db(move |db| {
+            let tx = db.transaction_with_behavior(Immediate)?;
+            if tx.execute(
+                "INSERT INTO events(session,run,data)
+                 SELECT session,id,?1 FROM runs WHERE id=?2 AND status='running'",
+                params![event, run.to_string()],
+            )? == 0
+            {
+                return Err(Error::conflict());
+            }
+            if event["type"] == "finish" {
+                agents::complete(&tx, &run.to_string(), event["status"].as_str().unwrap())?;
+                tx.execute(
+                    "UPDATE runs SET status=? WHERE id=?",
+                    params![event["status"].as_str(), run.to_string()],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await?;
+        self.changes.send_replace(run);
+        Ok(())
+    }
+    pub async fn finish(&self, run: Uuid, status: &str, error: Option<String>) -> Result<()> {
+        self.append(run, json!({"type":"finish","status":status,"error":error}))
+            .await?;
+        self.activity.send_replace(Uuid::new_v4());
+        self.dispatch.notify_one();
+        Ok(())
+    }
+}
+
+#[derive(Deserialize, Clone, Copy)]
+pub struct Cursor {
+    after: Option<i64>,
+    before: Option<i64>,
+    #[serde(default)]
+    wait: bool,
+}
+
+pub async fn list(
+    State(app): State<App>,
+    Path(id): Path<Uuid>,
+    Query(cursor): Query<Cursor>,
+) -> Result<Json<Vec<Value>>> {
+    let mut changes = app.changes.subscribe();
+    let page = async || {
+        app.db(move |db| {
+            let id = id.to_string();
+            if !db
+                .prepare("SELECT 1 FROM sessions WHERE id=?")?
+                .exists([&id])?
+            {
+                return Err(Error::missing());
+            }
+            let order = if cursor.after.is_some() {
+                "ASC"
+            } else {
+                "DESC"
+            };
+            let mut query = db.prepare(&format!(
+                "SELECT seq,run,time,data FROM events
+                 WHERE session=? AND seq>? AND seq<? ORDER BY seq {order} LIMIT 100"
+            ))?;
+            let mut events = query
+                .query_map(
+                    params![
+                        id,
+                        cursor.after.unwrap_or(0),
+                        cursor.before.unwrap_or(i64::MAX)
+                    ],
+                    |r| {
+                        let mut event: Value = r.get(3)?;
+                        event["seq"] = r.get(0)?;
+                        event["run"] = json!(r.get::<_, String>(1)?);
+                        event["time"] = r.get(2)?;
+                        Ok(event)
+                    },
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if cursor.after.is_none() {
+                events.reverse()
+            }
+            Ok(events)
+        })
+        .await
+    };
+    let events = page().await?;
+    if cursor.wait
+        && events.is_empty()
+        && tokio::time::timeout(Duration::from_secs(25), changes.changed())
+            .await
+            .is_ok()
+    {
+        return Ok(Json(page().await?));
+    }
+    Ok(Json(events))
+}

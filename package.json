@@ -1,0 +1,14 @@
+{
+  "name": "sparca",
+  "private": true,
+  "workspaces": ["frontend", "harness"],
+  "scripts": {
+    "dev": "npm run dev -w frontend",
+    "build": "npm run build -w frontend",
+    "preview": "npm run preview -w frontend",
+    "format": "prettier --write frontend/src harness/src"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  }
+}

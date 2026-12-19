@@ -1,0 +1,6 @@
+- No code comments.
+- No documentation other than README.md.
+- What comments and docs would say is expressed through good naming, clear code and test cases instead.
+- README.md stays short: what Sparca is, its main features, install, use, the dev commands.
+- AGENTS.md itself must not be modified without the owner's approval.
+- Use one-line conventional git messages.

@@ -1,0 +1,533 @@
+import { lazy, Suspense, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  PanelLeft,
+  Bot,
+  CornerDownRight,
+  LoaderCircle,
+  Plus,
+  Box,
+  ChartNoAxesColumn,
+  Archive,
+  Settings2,
+  Folder,
+  ChevronDown,
+  MessageSquare,
+  ArchiveRestore,
+  Search,
+  LogOut,
+  Check,
+} from "lucide-react";
+import { Button } from "./ui/button";
+import { Form, Logo, Menu, Remove, Title } from "./common";
+import {
+  useApp,
+  useT,
+  go,
+  update,
+  close,
+  show,
+  saveSession,
+  deleteSession,
+  watchAgents,
+  mobile,
+  type Session,
+} from "./store";
+import { Insights } from "./insights";
+import { Settings } from "./settings";
+import { Pair, signOut } from "./clients";
+import { Environments, EnvironmentForm, newSession } from "./environments";
+import "@fontsource-variable/inter";
+import "./style.css";
+
+function GroupForm({ session }: { session: Session }) {
+  const t = useT();
+  const [group, setGroup] = useState(session.group);
+  const [newGroup, setNewGroup] = useState("");
+  const selected = newGroup.trim() || group;
+  const groups = [
+    ...new Set(
+      useApp((s) => s.sessions)
+        .map((x) => x.group)
+        .filter(Boolean),
+    ),
+  ];
+  return (
+    <Form
+      title={t("Move to group", "移动到分组")}
+      onSave={() => {
+        saveSession({ ...session, group: selected });
+        close();
+      }}
+    >
+      <label>
+        {t("New group", "新建分组")}
+        <input
+          placeholder={t("Group name", "分组名称")}
+          value={newGroup}
+          onChange={(e) => setNewGroup(e.target.value)}
+        />
+      </label>
+      <div className="group-options">
+        {["", ...groups].map((name) => (
+          <button
+            key={name}
+            className="row"
+            type="button"
+            aria-pressed={selected === name}
+            onClick={() => {
+              setGroup(name);
+              setNewGroup("");
+            }}
+          >
+            {name ? <Folder /> : <MessageSquare />}
+            <span className="truncate">{name || t("Ungrouped", "未分组")}</span>
+            {selected === name && <Check className="ml-auto" />}
+          </button>
+        ))}
+      </div>
+    </Form>
+  );
+}
+function SessionMenu({ session }: { session: Session }) {
+  const t = useT();
+  const del = t("Delete", "删除");
+  return (
+    <Menu
+      items={[
+        [
+          t("Rename", "重命名"),
+          () =>
+            show(
+              <Form
+                title={t("Rename", "重命名")}
+                onSave={(data) => {
+                  saveSession({ ...session, name: String(data.get("name")) });
+                  close();
+                }}
+              >
+                <input
+                  name="name"
+                  required
+                  pattern=".*\S.*"
+                  defaultValue={session.name}
+                />
+              </Form>,
+            ),
+        ],
+        [
+          t("Move to group", "移动到分组"),
+          () => show(<GroupForm session={session} />),
+        ],
+        [
+          session.archived ? t("Restore", "恢复") : t("Archive", "归档"),
+          () => {
+            saveSession({ ...session, archived: !session.archived });
+            if (useApp.getState().active === session.id)
+              go(
+                session.archived ? "chat" : "archive",
+                session.archived ? session.id : "",
+              );
+          },
+        ],
+        [
+          <span className="text-red-500">{del}</span>,
+          () =>
+            show(
+              <Form
+                title={del}
+                action={del}
+                onSave={() => {
+                  deleteSession(session.id);
+                  close();
+                }}
+              >
+                {session.name}?
+              </Form>,
+            ),
+        ],
+      ]}
+    />
+  );
+}
+function Sidebar() {
+  const { active, sessions, page } = useApp(),
+    t = useT();
+  const [filter, setFilter] = useState<string | null>(null);
+  const children = Map.groupBy(
+    sessions.filter((s) => s.parent),
+    (s) => s.parent,
+  );
+  const matching = new Set(
+    sessions
+      .filter((s) => s.name.toLowerCase().includes(filter?.toLowerCase() || ""))
+      .map((s) => s.root ?? s.id),
+  );
+  function agents(parent: string): React.ReactNode {
+    const items = children.get(parent);
+    return (
+      items && (
+        <div className="agent-tree">
+          {items.map((s) => (
+            <div key={s.id}>
+              <button
+                className={
+                  "row agent-link " + (active === s.id ? "active" : "")
+                }
+                onClick={() => go("chat", s.id)}
+              >
+                <Bot />
+                <span className="truncate">{s.name}</span>
+                {s.activity !== "idle" && (
+                  <LoaderCircle
+                    className="ml-auto animate-spin"
+                    aria-label={s.activity}
+                  />
+                )}
+              </button>
+              {agents(s.id)}
+            </div>
+          ))}
+        </div>
+      )
+    );
+  }
+  const groups = Map.groupBy(
+    sessions.filter((s) => !s.parent && !s.archived && matching.has(s.id)),
+    (s) => s.group,
+  );
+  return (
+    <aside>
+      <div className="brand row">
+        <Logo size={29} />
+        Sparca
+        <Button
+          className="ml-auto"
+          title={t("Collapse", "收起")}
+          size="icon-sm"
+          variant="ghost"
+          onClick={() => update({ sidebar: false })}
+        >
+          <PanelLeft />
+        </Button>
+      </div>
+      <Button
+        variant="outline"
+        className="justify-start mb-3"
+        onClick={() => newSession()}
+      >
+        <Plus />
+        {t("New session", "新建会话")}
+        <kbd className="ml-auto">Alt N</kbd>
+      </Button>
+      <nav>
+        <button
+          className={page === "environments" ? "active" : ""}
+          onClick={() => go("environments")}
+        >
+          <Box />
+          {t("Environments", "环境")}
+        </button>
+        <button
+          className={page === "insights" ? "active" : ""}
+          onClick={() => go("insights")}
+        >
+          <ChartNoAxesColumn />
+          {t("Insights", "用量分析")}
+        </button>
+      </nav>
+      <div className="row justify-between mt-5 px-2">
+        <small>{t("Sessions", "会话")}</small>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          title={t("Search", "搜索")}
+          onClick={() => setFilter(filter === null ? "" : null)}
+        >
+          <Search />
+        </Button>
+      </div>
+      {filter !== null && (
+        <input
+          autoFocus
+          placeholder={t("Search", "搜索")}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      )}
+      <div className="history">
+        {Array.from(groups, ([group, items]) => (
+          <details open key={group}>
+            <summary className="row">
+              {group ? <Folder /> : <MessageSquare />}
+              {group || t("Ungrouped", "未分组")}
+              <ChevronDown className="ml-auto" />
+            </summary>
+            {items.map((s) => (
+              <div key={s.id}>
+                <div
+                  className={"session row " + (s.id === active ? "active" : "")}
+                >
+                  <button
+                    className="truncate grow text-left"
+                    onClick={() => go("chat", s.id)}
+                  >
+                    {s.name}
+                  </button>
+                  <SessionMenu session={s} />
+                </div>
+                {agents(s.id)}
+              </div>
+            ))}
+          </details>
+        ))}
+      </div>
+      <nav className="border-t py-3">
+        <button
+          className={page === "archive" ? "active" : ""}
+          onClick={() => go("archive")}
+        >
+          <Archive />
+          {t("Archived", "已归档")}
+        </button>
+        <button
+          className={
+            !["chat", "environments", "insights", "archive"].includes(page)
+              ? "active"
+              : ""
+          }
+          onClick={() => go("appearance")}
+        >
+          <Settings2 />
+          {t("Settings", "设置")}
+        </button>
+        <button disabled={useApp((s) => s.pending) > 0} onClick={signOut}>
+          <LogOut />
+          {t("Sign out", "退出登录")}
+        </button>
+      </nav>
+    </aside>
+  );
+}
+function ArchivePage() {
+  const list = useApp((s) => s.sessions).filter((s) => s.archived),
+    t = useT();
+  return (
+    <div className="page">
+      <Title title={t("Archived", "已归档")} />
+      {!list.length && (
+        <small>{t("No archived sessions", "暂无归档会话")}</small>
+      )}
+      {list.map((s) => (
+        <div key={s.id} className="row border-b py-3">
+          <Archive />
+          <button
+            className="grow truncate text-left"
+            onClick={() => go("chat", s.id)}
+          >
+            {s.name}
+          </button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => saveSession({ ...s, archived: false })}
+          >
+            <ArchiveRestore />
+            {t("Restore", "恢复")}
+          </Button>
+          <Remove name={s.name} onRemove={() => deleteSession(s.id)} />
+        </div>
+      ))}
+    </div>
+  );
+}
+const Chat = lazy(() => import("./chat"));
+function App() {
+  const [reviewSlot, setReviewSlot] = useState<HTMLDivElement | null>(null);
+  const {
+      sidebar,
+      page,
+      active,
+      sessions,
+      envs,
+      modal,
+      theme,
+      color,
+      zh,
+      status,
+      error,
+      pending,
+    } = useApp(),
+    t = useT();
+  const session = sessions.find((x) => x.id === active),
+    parent = sessions.find((x) => x.id === session?.parent),
+    env =
+      session?.pinned ??
+      envs.find((x) => x.id === session?.env) ??
+      session?.draft;
+  useEffect(() => {
+    if (status !== "ready") return;
+    const controller = new AbortController();
+    watchAgents(controller.signal).catch((e) => update({ error: String(e) }));
+    return () => controller.abort();
+  }, [status]);
+  useEffect(() => {
+    document.documentElement.lang = zh ? "zh-CN" : "en";
+    document.documentElement.style.setProperty("--brand", color);
+    document.documentElement.dataset.theme = theme;
+  }, [theme, color, zh]);
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (
+        e.altKey &&
+        e.code === "KeyN" &&
+        useApp.getState().status === "ready" &&
+        !useApp.getState().modal
+      ) {
+        e.preventDefault();
+        newSession();
+      }
+    }
+    function resize() {
+      update({ sidebar: !mobile.matches });
+    }
+    mobile.addEventListener("change", resize);
+    window.addEventListener("keydown", shortcut);
+    return () => {
+      window.removeEventListener("keydown", shortcut);
+      mobile.removeEventListener("change", resize);
+    };
+  }, []);
+  useEffect(() => {
+    if (!pending) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [pending]);
+  if (status !== "ready" || error)
+    return (
+      <div className="blank">
+        <Logo size={42} />
+          <h1>Sparca</h1>
+        {error && (
+          <p role="alert" className="muted">
+            {error}
+          </p>
+        )}
+        {status === "login" ? (
+          <Pair />
+        ) : status === "loading" ? (
+          <small>{t("Loading…", "加载中…")}</small>
+        ) : (
+          <Button onClick={() => location.reload()}>
+            {t("Reload workspace", "重新加载工作区")}
+          </Button>
+        )}
+      </div>
+    );
+  return (
+    <>
+      {sidebar && (
+        <>
+          <div className="scrim" onClick={() => update({ sidebar: false })} />
+          <Sidebar />
+        </>
+      )}
+      <main>
+        {(!sidebar || session) && (
+          <header className="row">
+            {!sidebar && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title={t("Menu", "菜单")}
+                onClick={() => update({ sidebar: true })}
+              >
+                <PanelLeft />
+              </Button>
+            )}
+            {session && env && (
+              <>
+                {parent ? (
+                  <button
+                    className="row breadcrumb max-w-[35%]"
+                    onClick={() => go("chat", parent.id)}
+                  >
+                    <span className="truncate">{parent.name}</span>
+                    <CornerDownRight />
+                  </button>
+                ) : (
+                  session.group && (
+                    <span className="breadcrumb">{session.group}　/</span>
+                  )
+                )}
+                <b className="truncate">{session.name}</b>
+                <div className="ml-auto" />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="max-w-[42%]"
+                  onClick={() =>
+                    show(
+                      <EnvironmentForm
+                        initial={
+                          session.draft ??
+                          envs.find((e) => e.id === env.id) ??
+                          env
+                        }
+                      />,
+                    )
+                  }
+                >
+                  <i className="dot" />
+                  <span className="truncate">{env.name}</span>
+                </Button>
+                {!parent && <SessionMenu session={session} />}
+                <div ref={setReviewSlot} />
+              </>
+            )}
+          </header>
+        )}
+        {page === "chat" ? (
+          session ? (
+            <Suspense
+              fallback={
+                <div className="blank">
+                  <Logo />
+                </div>
+              }
+            >
+              <Chat
+                key={session.id}
+                session={session}
+                reviewSlot={reviewSlot}
+              />
+            </Suspense>
+          ) : (
+            <div className="blank">
+              <Logo size={48} />
+              <Button onClick={() => newSession()}>
+                <Plus />
+                {t("New session", "新建会话")}
+              </Button>
+            </div>
+          )
+        ) : (
+          <div className="scroll">
+            {page === "environments" ? (
+              <Environments />
+            ) : page === "insights" ? (
+              <Insights />
+            ) : page === "archive" ? (
+              <ArchivePage />
+            ) : (
+              <Settings />
+            )}
+          </div>
+        )}
+      </main>
+      {modal}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

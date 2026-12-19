@@ -1,0 +1,23 @@
+[package]
+name = "sparca"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+http-body-util = "0.1"
+rusqlite = { version = "0.41", features = ["bundled", "serde_json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["fs"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+sha2 = "0.10"
+
+tempfile = "3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

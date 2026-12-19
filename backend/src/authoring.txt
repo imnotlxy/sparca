@@ -1,0 +1,47 @@
+---
+name: environment-authoring
+description: Creating, testing and revising reusable Sparca environments, including repositories, toolchains and build caches.
+---
+
+# Designing a Sparca environment
+
+An environment describes how a new session starts. A useful first question is which command a developer should be able to run immediately. Build instructions, lockfiles, CI jobs and tests often answer that more precisely than a list of languages. CI may also perform release and deployment work that has little value in an interactive workspace.
+
+The shell you're exploring is a bootstrap container with checkouts for research. Changes there help you experiment; the proposal comes from the configuration you test. `inspect_environment` shows the draft, its device, network policy and current settings. When revising an environment it helps to preserve the parts the user still relies on.
+
+## Layout and toolchain
+
+Each repository has a fixed directory under /workspace. Sessions can override default branches. Stable paths help scripts coordinate related projects and compilers recognize earlier work. The HTTPS URL, optional forge ID and branch identify the source; an empty branch selects the remote default.
+
+Alpine is small and works well when packages and binaries support musl. Debian often makes installation easier when tools expect glibc or a broad selection of native libraries. A language image can save installation work. Checking the device architecture against available binaries early can save a long build. Sparca runs sh and sleep in these images.
+
+Podman runs rootless. Container root has a limited range of user and group IDs on the host. If extracting an SDK fails with “Cannot change ownership” for a large numeric ID, preserving archive owners may be the problem. GNU tar's --no-same-owner option can help when the original ownership is incidental.
+
+Workspace containers inherit the device's Podman resource defaults. If a build reports “Resource temporarily unavailable”, compare /sys/fs/cgroup/pids.current with pids.max before adjusting concurrency. Threads count toward the task limit.
+
+`script` is Setup. It runs in / before checkout, without /cache. Sparca saves the resulting filesystem as an image. Installing system libraries, compilers and SDKs here lets subsequent sessions reuse the installation. If a repository file selects a version, the image might supply a version manager and the workspace can select the precise release later.
+
+`variables` holds ordinary string values for both scripts and later commands. Values are literal; an export or cd inside a shell lasts only for that invocation. The image and cache persist across sessions, so credential references and runtime injection are better suited to secrets than writing them to disk. Network permissions come from the user's configuration; a denied dependency host may call for a change to that configuration.
+
+Some build systems run hooks with a reduced environment. A compiler may work directly in a shell yet be invisible to the application's build. A small application-level test exercises that boundary. Tool configuration files or links from the tool's default locations under HOME can make the same installation available to both callers.
+
+## Preparing a workspace
+
+`afterCheckout` runs once in /workspace after all selected branches are present. This is a good place to resolve project dependencies, generate local configuration or warm an expensive build. Its cost is paid by each new workspace. A short representative build may be more useful than a full release build.
+
+Each workspace gets an isolated writable Btrfs snapshot at /cache. The last workspace to publish wins. The snapshot may be empty or come from a different branch. Dependency downloads and build intermediates that tools can validate and reconstruct are good candidates. A successful cold start checks correctness; a second workspace reveals which work the cache actually saves.
+
+Some tools expose cache settings. Others expect a specific directory. For example, if a project named server accepts a symlink for its ignored out directory, After Checkout might use:
+
+    cd /workspace/server
+    mkdir -p /cache/server/out
+    ln -s /cache/server/out out
+    printf '\n/out\n' >> .git/info/exclude
+
+A directory-only Git ignore rule may miss the symlink itself. Existing paths, scripts that delete output directories, and operations such as renames across filesystems can make a different approach preferable. Checking Git status and running a real project command can reveal these issues.
+
+## Trying and proposing changes
+
+`test_environment` starts a fresh trial from the draft plus the supplied fields. Each attempt is independent; including the full intended configuration carries edits forward. Setup images are reused when their inputs match. `exec_environment` runs commands in the successful trial, so it can verify what a developer would actually experience. A command run interactively is useful evidence, but a fix needed in future sessions belongs in the configuration.
+
+`propose_environment` presents the latest successful trial for user review. The user decides whether to save a new environment or replace one. A short account of the commands that worked, any untested platforms, and meaningful trade-offs helps them decide.
