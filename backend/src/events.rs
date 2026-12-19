@@ -51,8 +51,18 @@ impl App {
         Ok(started)
     }
     pub async fn append(&self, run: Uuid, event: Value) -> Result<()> {
+        let naming = event["type"] == "session_name";
         self.db(move |db| {
             let tx = db.transaction_with_behavior(Immediate)?;
+            if naming
+                && tx.execute(
+                    "UPDATE sessions SET data=json_remove(json_set(data,'$.name',?), '$.autoName')
+                 WHERE id=(SELECT session FROM runs WHERE id=?) AND data->>'autoName'=1",
+                    params![event["name"].as_str(), run.to_string()],
+                )? == 0
+            {
+                return Ok(());
+            }
             if tx.execute(
                 "INSERT INTO events(session,run,data)
                  SELECT session,id,?1 FROM runs WHERE id=?2 AND status='running'",
@@ -73,6 +83,9 @@ impl App {
         })
         .await?;
         self.changes.send_replace(run);
+        if naming {
+            self.activity.send_replace(Uuid::new_v4());
+        }
         Ok(())
     }
     pub async fn finish(&self, run: Uuid, status: &str, error: Option<String>) -> Result<()> {

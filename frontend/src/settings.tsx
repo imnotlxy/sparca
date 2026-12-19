@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useModels, thinkingLevel } from "./models";
 import { ProviderConnection, useProviders } from "./providers";
 import { api } from "./api";
 import { Clients } from "./clients";
@@ -7,6 +8,7 @@ import {
   Moon,
   Sun,
   Palette,
+  Brain,
   Server,
   Blocks,
   Plug,
@@ -41,11 +43,85 @@ function useSections() {
     ["appearance", Palette, t("Appearance", "外观")],
     ["clients", Monitor, t("Clients", "客户端")],
     ["runners", Server, t("Devices", "设备")],
+    ["models", Brain, t("Models", "模型")],
     ["providers", Blocks, t("Providers", "提供商")],
     ["mcp", Plug, "MCP"],
     ["prompts", BookOpen, t("Instructions", "提示词")],
     ["forge", GitFork, t("Git platforms", "代码托管")],
   ] as const;
+}
+function ModelDefaults() {
+  const t = useT();
+  const choice = useApp((s) => s.defaultModel);
+  const { models, depths, loading, error } = useModels();
+  const model = models.find((m) => m.id === choice?.model);
+  return (
+    <div className="stack">
+      <h2>{t("New sessions", "新会话")}</h2>
+      <label>
+        {t("Default model", "默认模型")}
+        <select
+          value={choice?.model ?? ""}
+          disabled={loading}
+          onChange={(e) => {
+            const selected = models.find((m) => m.id === e.target.value);
+            update({
+              defaultModel: selected
+                ? { model: selected.id, level: thinkingLevel(selected) }
+                : undefined,
+            });
+          }}
+        >
+          <option value="">{t("Last used", "上次使用")}</option>
+          {choice && !model && (
+            <option disabled value={choice.model}>
+              {choice.model} ·{" "}
+              {loading ? t("Loading…", "加载中…") : t("Unavailable", "不可用")}
+            </option>
+          )}
+          {models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name} · {m.provider}
+            </option>
+          ))}
+        </select>
+      </label>
+      {model && (
+        <label>
+          {t("Thinking level", "推理强度")}
+          <select
+            disabled={model.levels.length === 1}
+            value={thinkingLevel(model, choice?.level)}
+            onChange={(e) =>
+              update({
+                defaultModel: { model: model.id, level: e.target.value },
+              })
+            }
+          >
+            {model.levels.map((level) => (
+              <option key={level} value={level}>
+                {depths[level] ?? level}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!choice && (
+        <small>
+          {t(
+            "Use the model and thinking level from your last message.",
+            "沿用上次发送消息时的模型和推理强度。",
+          )}
+        </small>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {!loading && !error && !models.length && (
+        <Button onClick={() => go("providers")}>
+          {t("Connect provider", "连接提供商")}
+        </Button>
+      )}
+    </div>
+  );
 }
 function Appearance() {
   const { theme, zh, color, detail } = useApp(),
@@ -891,7 +967,9 @@ export function Settings() {
               </small>
             </div>
           )}
-          {kind === "appearance" ? (
+          {kind === "models" ? (
+            <ModelDefaults />
+          ) : kind === "appearance" ? (
             <Appearance />
           ) : kind === "clients" ? (
             <Clients />

@@ -11,6 +11,7 @@ export type Page =
   | "appearance"
   | "clients"
   | "runners"
+  | "models"
   | "providers"
   | "mcp"
   | "prompts"
@@ -77,7 +78,9 @@ export type Repository = {
   forge?: string;
   directory?: string;
 };
+type ModelChoice = { model: string; level: string };
 export type Session = {
+  autoName?: boolean;
   id: string;
   parent?: string;
   root?: string;
@@ -126,6 +129,8 @@ export const freshEnv = (): Environment => ({
   credentials: [],
 });
 type State = {
+  defaultModel?: ModelChoice;
+  lastModel?: ModelChoice;
   detail: Detail;
   status: "login" | "loading" | "ready" | "error";
   error: string;
@@ -187,6 +192,11 @@ export function upsert<T extends { id: string }>(list: T[], item: T) {
     ? list.map((x) => (x.id === item.id ? item : x))
     : [item, ...list];
 }
+export function createSession(session: Session) {
+  const { defaultModel, lastModel } = useApp.getState();
+  saveSession({ ...(defaultModel ?? lastModel), ...session });
+  go("chat", session.id);
+}
 export function saveSession(session: Session) {
   update((s) => ({ sessions: upsert(s.sessions, session) }));
   persist(`sessions/${session.id}`, session);
@@ -215,6 +225,7 @@ export function saveService(service: Service) {
 }
 
 const keys = [
+  "defaultModel",
   "detail",
   "theme",
   "color",
@@ -229,12 +240,15 @@ const keys = [
 type Settings = Pick<State, (typeof keys)[number]>;
 type Versioned<T> = T & { revision: number };
 type Workspace = {
+  since: number;
+  lastModel: ModelChoice | null;
   settings: Partial<Versioned<Omit<Settings, "detail">>> & {
     detail?: Detail | "text-only";
   };
   sessions: Versioned<Session>[];
 };
 const versions = new Map<string, number>();
+let since = 0;
 export async function watchAgents(signal: AbortSignal) {
   let cursor = "";
   while (!signal.aborted) {
@@ -242,16 +256,25 @@ export async function watchAgents(signal: AbortSignal) {
       const batch = await api<{
         version: string;
         agents: Versioned<Session>[];
-      } | null>(`agents${cursor}`, { signal });
+        names: Record<string, string>;
+        since: number;
+        lastModel: ModelChoice | null;
+      } | null>(`agents?since=${since}${cursor}`, { signal });
       if (!batch) continue;
-      cursor = `?after=${batch.version}`;
+      since = batch.since;
+      cursor = `&after=${batch.version}`;
       const roots = useApp.getState().sessions.filter((s) => !s.parent);
       const ids = new Set(roots.map((s) => s.id));
       const agents = batch.agents.filter((s) => ids.has(s.root!));
       const local = new Map(useApp.getState().sessions.map((s) => [s.id, s]));
       update({
+        lastModel: batch.lastModel ?? undefined,
         sessions: [
-          ...roots,
+          ...roots.map((s) =>
+            s.autoName && batch.names[s.id]
+              ? { ...s, name: batch.names[s.id], autoName: false }
+              : s,
+          ),
           ...agents.map((agent) => {
             const key = `sessions/${agent.id}`;
             const current = local.get(agent.id);
@@ -296,7 +319,9 @@ export async function promote(
 export async function loadWorkspace() {
   update({ status: "loading", error: "" });
   try {
-    const { settings, sessions } = await api<Workspace>("workspace");
+    const workspace = await api<Workspace>("workspace");
+    const { settings, sessions, lastModel } = workspace;
+    since = workspace.since;
     const patch: Partial<Settings> = {};
     for (const key of keys)
       if (key in settings) Object.assign(patch, { [key]: settings[key] });
@@ -306,6 +331,7 @@ export async function loadWorkspace() {
     const last = sessionStorage.getItem("active");
     update({
       ...patch,
+      lastModel: lastModel ?? undefined,
       status: "ready",
       sessions,
       active: sessions.find((s) => s.id === last)?.id ?? "",

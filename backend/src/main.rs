@@ -135,6 +135,7 @@ fn router(app: App) -> Router {
 
 async fn workspace(State(app): State<App>) -> Result<Json<Value>> {
     app.db(|db| {
+        let since: i64 = db.query_row("SELECT coalesce(max(seq),0) FROM events",[],|r|r.get(0))?;
         let sessions = db
             .prepare("SELECT CASE WHEN w.session IS NULL THEN s.data ELSE json_set(s.data,'$.pinned',json(w.environment)) END
                 FROM sessions s LEFT JOIN workspaces w ON w.session=s.id WHERE s.parent IS NULL ORDER BY s.rowid DESC")?
@@ -144,7 +145,7 @@ async fn workspace(State(app): State<App>) -> Result<Json<Value>> {
             db.query_row("SELECT data FROM settings WHERE id=1", [], |r| r.get(0))?;
         let mut sessions = sessions;
         sessions.extend(agents::children(db)?);
-        Ok(Json(json!({"sessions":sessions,"settings":settings})))
+        Ok(Json(json!({"sessions":sessions,"settings":settings,"since":since,"lastModel":agents::last_model(db)?})))
     })
     .await
 }
@@ -377,6 +378,8 @@ async fn save_session(
     data["revision"] = json!(rev + 1);
     data["id"] = json!(id);
     app.db(move |db| {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let db = &tx;
         if rev == 0 {
             if data["repositories"] != json!([]) {
                 return Err(Error::invalid("Repositories belong to the environment"));
@@ -388,6 +391,10 @@ async fn save_session(
                 |r| r.get(0),
             ))?
             .ok_or_else(Error::conflict)?;
+            if data["autoName"] == true && previous["autoName"] != true {
+                data["name"] = previous["name"].clone();
+                data.as_object_mut().unwrap().remove("autoName");
+            }
             if ["env", "repositories", "branches", "draft"]
                 .iter()
                 .any(|k| previous[*k] != data[*k])
@@ -409,6 +416,7 @@ async fn save_session(
         if changed == 0 {
             return Err(Error::conflict());
         }
+        tx.commit()?;
         Ok(Json(data))
     })
     .await

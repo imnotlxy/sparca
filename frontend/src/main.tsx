@@ -102,7 +102,11 @@ function SessionMenu({ session }: { session: Session }) {
               <Form
                 title={t("Rename", "重命名")}
                 onSave={(data) => {
-                  saveSession({ ...session, name: String(data.get("name")) });
+                  saveSession({
+                    ...session,
+                    autoName: false,
+                    name: String(data.get("name")),
+                  });
                   close();
                 }}
               >
@@ -408,7 +412,7 @@ function App() {
     return (
       <div className="blank">
         <Logo size={42} />
-          <h1>Sparca</h1>
+        <h1>Sparca</h1>
         {error && (
           <p role="alert" className="muted">
             {error}

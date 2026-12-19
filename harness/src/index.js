@@ -25,6 +25,7 @@ import {
   cwd,
   mountInstructions,
 } from "./tools.js";
+import { generateTitle, reportUsage } from "./generation.js";
 import { projectContext, workspaceSkills } from "./context.js";
 const { processImage } = await import(
   new URL(
@@ -234,27 +235,11 @@ async function run(input) {
       }
       if (type === "message_end" && message.role === "assistant") {
         flush();
-        const u = message.usage;
         error = message.errorMessage;
-        if (u)
-          send({
-            type: "usage",
-            provider: message.provider,
-            model: message.model,
-            input: u.input,
-            output: u.output,
-            cacheRead: u.cacheRead,
-            cacheWrite: u.cacheWrite,
-            cost:
-              model.cost &&
-              Object.values(model.cost).some(
-                (x) => typeof x === "number" && x > 0,
-              )
-                ? u.cost?.total
-                : null,
-            context: session.getContextUsage()?.percent,
-            elapsed: performance.now() - (first ?? start),
-          });
+        reportUsage(send, model, message, {
+          context: session.getContextUsage()?.percent,
+          elapsed: performance.now() - (first ?? start),
+        });
       }
     });
     if (input.rebuilt) {
@@ -268,14 +253,19 @@ async function run(input) {
     const source = input.sender
       ? `Sparca agent message: ${JSON.stringify({ sender: input.sender, outcome: input.outcome })}\n`
       : "";
-    await session.prompt(
-      source +
-        [source ? input.text : skills.expand(input.text), ...paths].join("\n"),
-      {
-        images,
-        expandPromptTemplates: false,
-      },
-    );
+    await Promise.all([
+      input.autoName && generateTitle(runtime, model, input, send),
+      session.prompt(
+        source +
+          [source ? input.text : skills.expand(input.text), ...paths].join(
+            "\n",
+          ),
+        {
+          images,
+          expandPromptTemplates: false,
+        },
+      ),
+    ]);
     if (error) throw Error(error);
   } finally {
     session?.dispose();

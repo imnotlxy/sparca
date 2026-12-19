@@ -139,7 +139,7 @@ pub async fn cancel(State(app): State<App>, Path(key): Path<(Uuid, Uuid)>) -> Js
     Json(json!({}))
 }
 
-async fn workspace(app: &App, id: Uuid) -> Result<(String, Value, Value)> {
+async fn workspace(app: &App, id: Uuid) -> Result<(String, Value, Value, bool)> {
     app.db(move |db| {
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let id = id.to_string();
@@ -148,6 +148,7 @@ async fn workspace(app: &App, id: Uuid) -> Result<(String, Value, Value)> {
         let settings: Value =
             tx.query_row("SELECT data FROM settings WHERE id=1", [], |r| r.get(0))?;
         let draft = session.get("draft").is_some();
+        let auto_name = session["autoName"] == true;
         if let Some((name, env)) = rusqlite::OptionalExtension::optional(tx.query_row(
             "SELECT name,environment FROM workspaces WHERE session=?",
             [&id],
@@ -155,7 +156,7 @@ async fn workspace(app: &App, id: Uuid) -> Result<(String, Value, Value)> {
         ))? {
             let mut env: Value = env;
             env["draft"] = json!(draft);
-            return Ok((name, env, settings));
+            return Ok((name, env, settings, auto_name));
         }
         let env = environment::pin(&session, &settings)?;
         let name = format!("sparca-{}", Uuid::new_v4());
@@ -164,7 +165,7 @@ async fn workspace(app: &App, id: Uuid) -> Result<(String, Value, Value)> {
             params![name, id, env],
         )?;
         tx.commit()?;
-        Ok((name, env, settings))
+        Ok((name, env, settings, auto_name))
     })
     .await
 }
@@ -203,7 +204,7 @@ async fn execute(
     mut container: OwnedMutexGuard<Container>,
 ) -> anyhow::Result<bool> {
     let root = container.root;
-    let (name, mut env, settings) = workspace(app, root)
+    let (name, mut env, settings, auto_name) = workspace(app, root)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
     let git = git_config(&settings["gitIdentity"]).map_err(|e| anyhow::anyhow!(e.1))?;
@@ -387,6 +388,7 @@ async fn execute(
                 .collect::<Vec<_>>()
         );
         prompt["ca"] = json!(network.certificate);
+        prompt["autoName"] = json!(auto_name && root == id && prompt["steering"] != true);
         prompt["home"] = json!(agent_dir);
         prompt["agentId"] = json!(id);
         prompt["runId"] = json!(run);

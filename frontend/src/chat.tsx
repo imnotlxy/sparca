@@ -37,9 +37,9 @@ import {
   show,
   useApp,
   useT,
-  type Service,
   type Session,
 } from "./store";
+import { useModels, thinkingLevel } from "./models";
 import { api, fetchApi } from "./api";
 import { useTimeline, type Entry } from "./timeline";
 import { expanded, type Group } from "./activity";
@@ -404,43 +404,23 @@ function Composer({
   onSend: () => void;
 }) {
   const t = useT();
-  const [providers, setProviders] = useState<Service[]>();
+  const { models, depths, loading, error: modelError } = useModels();
   const [error, setError] = useState("");
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ file: File; id: string }[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   const request = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    const abort = new AbortController();
-    api<Service[]>("models", { signal: abort.signal })
-      .then(setProviders)
-      .catch((e) => {
-        if (!abort.signal.aborted) setError(String(e));
-      });
-    return () => abort.abort();
-  }, []);
-  const models =
-    providers?.flatMap(
-      (p) => p.models?.map((m) => ({ ...m, provider: p.name })) || [],
-    ) || [];
   const model =
     models.find((m) => m.id === session.model) ||
     models.find((m) => m.id === "openai/gpt-6.2-sol") ||
     models[0];
   const level =
-    model?.levels.find((x) => x === session.level) ||
-    model?.levels.find((x) => x === "medium") ||
-    model?.levels[0];
-  const depths: Record<string, string> = {
-    off: t("Off", "关闭"),
-    minimal: t("Minimal", "极低"),
-    low: t("Low", "低"),
-    medium: t("Medium", "中"),
-    high: t("High", "高"),
-    xhigh: t("Extra high", "极高"),
-    max: t("Max", "最高"),
-  };
+    model &&
+    thinkingLevel(
+      model,
+      model.id === session.model ? session.level : undefined,
+    );
   const ready =
     !!model && (!!text.trim() || files.length > 0) && !running && !sending;
   const path = `sessions/${session.id}/runs/`;
@@ -474,6 +454,7 @@ function Composer({
       });
       request.current = undefined;
       useApp.setState((s) => ({
+        lastModel: { model: model.id, level },
         sessions: s.sessions.map((current) =>
           current.id === session.id && !current.pinned
             ? {
@@ -524,10 +505,7 @@ function Composer({
           placeholder={
             setup
               ? t("Describe your environment requirements…", "描述环境需求…")
-              : t(
-                  "Ask Sparca or describe a task…",
-                  "向 Sparca 提问或描述任务…",
-                )
+              : t("Ask Sparca or describe a task…", "向 Sparca 提问或描述任务…")
           }
           value={text}
           onChange={(e) => {
@@ -574,7 +552,9 @@ function Composer({
           >
             <Paperclip />
           </Button>
-          {!providers ? (
+          {modelError ? (
+            <small role="alert">{modelError}</small>
+          ) : loading ? (
             <LoaderCircle className="animate-spin" />
           ) : model ? (
             <>

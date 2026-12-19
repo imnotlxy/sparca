@@ -13,8 +13,7 @@ import {
   newId,
   freshEnv,
   upsert,
-  go,
-  saveSession,
+  createSession,
   type Environment,
   type Credential,
   type Repository,
@@ -335,7 +334,7 @@ export function EnvironmentForm({
 }
 function author(env: Environment) {
   const id = newId();
-  saveSession({
+  createSession({
     id,
     env: env.id,
     name: env.name,
@@ -343,7 +342,6 @@ function author(env: Environment) {
     group: "",
     repositories: [],
   });
-  go("chat", id);
 }
 export function Environments() {
   const { envs, sessions } = useApp(),
@@ -460,7 +458,8 @@ function NewSession({ initial }: { initial?: string }) {
   const [runner, setRunner] = useState("local");
   function start(env: Environment, setup = false) {
     const id = newId();
-    saveSession({
+    createSession({
+      autoName: !name.trim(),
       name: name.trim() || t("New session", "新会话"),
       env: env.id,
       repositories: [],
@@ -469,7 +468,6 @@ function NewSession({ initial }: { initial?: string }) {
       id,
       group: "",
     });
-    go("chat", id);
   }
   return (
     <Form
@@ -497,7 +495,10 @@ function NewSession({ initial }: { initial?: string }) {
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={t("Optional", "可选")}
+          placeholder={t(
+            "Generate from the first message",
+            "留空则根据首条消息自动生成",
+          )}
         />
       </label>
       <label>

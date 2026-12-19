@@ -822,6 +822,9 @@ async fn usage_deduplicates_sessions_and_weights_cache_hits_by_tokens() {
         let run = Uuid::new_v4();
         app.start(id, run, json!({"type":"user"})).await.unwrap();
         app.append(run,json!({"type":"usage","input":input,"output":10,"provider":provider,"cacheRead":hit,"cacheWrite":0,"cost":cost,"context":20,"elapsed":500})).await.unwrap();
+        if provider == "B" {
+            app.append(run,json!({"type":"usage","purpose":"title","provider":"B","input":5,"output":3,"cacheRead":0,"cacheWrite":0,"cost":0.01})).await.unwrap();
+        }
         app.finish(run, "done", None).await.unwrap();
     }
     let report = request(&http, "GET", "insights?days=7", Value::Null, 200).await;
@@ -831,6 +834,7 @@ async fn usage_deduplicates_sessions_and_weights_cache_hits_by_tokens() {
         json!({"name":"A","input":300,"output":20,"count":1,"cache":66.7,"cost":0.75,"daily":{"6":1}})
     );
     assert!(report["rows"][1]["cost"].is_null());
+    assert_eq!(report["rows"][1]["output"], 13);
     let metrics = request(
         &http,
         "GET",
@@ -841,6 +845,60 @@ async fn usage_deduplicates_sessions_and_weights_cache_hits_by_tokens() {
     .await;
     assert!(metrics["cost"].is_null());
     assert_eq!(metrics["tps"], 20.0);
+    assert_eq!(metrics["context"], 20.0);
+}
+
+#[tokio::test]
+async fn generated_titles_survive_pending_edits_and_respect_manual_names() {
+    let dir = tempdir().unwrap();
+    let app = test_app(dir.path());
+    let http = router(app.clone());
+    let id = Uuid::new_v4();
+    let path = format!("sessions/{id}");
+    let mut session = request(
+        &http,
+        "PUT",
+        &path,
+        json!({"name":"New session","autoName":true,"env":"default","repositories":[]}),
+        200,
+    )
+    .await;
+    let run = Uuid::new_v4();
+    app.start(
+        id,
+        run,
+        json!({"type":"user","model":"provider/model","level":"high"}),
+    )
+    .await
+    .unwrap();
+    app.append(run, json!({"type":"session_name","name":"Fix checkout"}))
+        .await
+        .unwrap();
+    let agents = request(&http, "GET", "agents", Value::Null, 200).await;
+    assert_eq!(agents["names"][id.to_string()], "Fix checkout");
+    assert_eq!(
+        agents["lastModel"],
+        json!({"model":"provider/model","level":"high"})
+    );
+    let cursor = format!("agents?since={}", agents["since"]);
+    assert_eq!(
+        request(&http, "GET", &cursor, Value::Null, 200).await["names"],
+        json!({})
+    );
+    session["group"] = json!("work");
+    let mut saved = request(&http, "PUT", &path, session, 200).await;
+    assert_eq!(saved["name"], "Fix checkout");
+    saved["name"] = json!("My title");
+    saved["autoName"] = json!(false);
+    request(&http, "PUT", &path, saved, 200).await;
+    app.append(run, json!({"type":"session_name","name":"Late title"}))
+        .await
+        .unwrap();
+    app.finish(run, "done", None).await.unwrap();
+    assert_eq!(
+        request(&http, "GET", "workspace", Value::Null, 200).await["sessions"][0]["name"],
+        "My title"
+    );
 }
 
 #[tokio::test]

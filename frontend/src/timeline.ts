@@ -7,7 +7,8 @@ export type Entry = {
   files?: { id: string; name: string }[];
   seq: number;
   run: string;
-  type: "user" | "delta" | "tool" | "result" | "finish" | "usage";
+  type:
+    "user" | "delta" | "tool" | "result" | "finish" | "usage" | "session_name";
   text: string;
   name?: string;
   id?: string;
@@ -40,7 +41,8 @@ const empty: History = { entries: [], rows: [], start: 1_000_000 };
 function append(rows: Entry[], batch: Entry[]) {
   const next = rows.slice();
   for (const e of batch) {
-    if (e.type === "usage" || e.status === "done") continue;
+    if (e.type === "usage" || e.type === "session_name" || e.status === "done")
+      continue;
     const last = next.at(-1);
     if (e.type === "delta" && last?.type === "delta" && last.run === e.run) {
       next[next.length - 1] = { ...last, text: last.text + e.text };
