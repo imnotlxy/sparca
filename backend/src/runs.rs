@@ -169,6 +169,31 @@ async fn workspace(app: &App, id: Uuid) -> Result<(String, Value, Value)> {
     .await
 }
 
+pub fn git_config(identity: &Value) -> Result<[Value; 5]> {
+    let field = |key: &str| {
+        identity[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.contains(['<', '>']) && !s.contains(char::is_control))
+    };
+    let name = field("name").ok_or_else(|| Error::invalid("Git user name is required"))?;
+    let email = field("email")
+        .filter(|s| {
+            !s.contains(char::is_whitespace)
+                && s.split_once('@').is_some_and(|(local, domain)| {
+                    !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+                })
+        })
+        .ok_or_else(|| Error::invalid("A valid Git email is required"))?;
+    Ok([
+        json!({"key":"GIT_CONFIG_COUNT","value":"2"}),
+        json!({"key":"GIT_CONFIG_KEY_0","value":"user.name"}),
+        json!({"key":"GIT_CONFIG_VALUE_0","value":name}),
+        json!({"key":"GIT_CONFIG_KEY_1","value":"user.email"}),
+        json!({"key":"GIT_CONFIG_VALUE_1","value":email}),
+    ])
+}
+
 async fn execute(
     app: &App,
     id: Uuid,
@@ -181,6 +206,7 @@ async fn execute(
     let (name, mut env, settings) = workspace(app, root)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
+    let git = git_config(&settings["gitIdentity"]).map_err(|e| anyhow::anyhow!(e.1))?;
     let home = app.home.join(&name);
     let agent_dir = if root == id {
         home.clone()
@@ -197,8 +223,9 @@ async fn execute(
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
     let redact = credentials.clone();
-    let (headers, variables): (Vec<_>, Vec<_>) =
+    let (headers, mut variables): (Vec<_>, Vec<_>) =
         credentials.into_iter().partition(|c| c["kind"] == "header");
+    variables.extend(git);
     let shared = OwnedMutexGuard::mutex(&container).clone();
     if container.users == 0 {
         container.engine = Some(Engine::connect(app, &env).await?);
@@ -336,9 +363,8 @@ async fn execute(
         let network = live.network.as_ref().unwrap();
         prompt["variables"] = json!(variables);
         prompt["redact"] = Value::Array(
-            headers
+            redact
                 .iter()
-                .chain(&variables)
                 .map(|c| c["value"].clone())
                 .chain(mcp.iter().filter_map(|s| s.get("token").cloned()))
                 .collect(),

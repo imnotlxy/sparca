@@ -277,6 +277,9 @@ async fn settings(State(app): State<App>, Json(mut data): Json<Value>) -> Result
     if !data.is_object() {
         return Err(Error::invalid("Invalid settings"));
     }
+    if let Some(identity) = data.get("gitIdentity") {
+        runs::git_config(identity)?;
+    }
     if let Some(days) = data.get("containerTtlDays")
         && !days.is_u64()
     {

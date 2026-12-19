@@ -20,7 +20,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Button } from "./ui/button";
-import { actionLabels, Form, Remove, Title } from "./common";
+import { actionLabels, Form, GitIdentityForm, Remove, Title } from "./common";
 import {
   useApp,
   useT,
@@ -806,7 +806,7 @@ function Instructions() {
   );
 }
 export function Settings() {
-  const { page, services, containerTtlDays, cacheRoot } = useApp(),
+  const { page, services, containerTtlDays, cacheRoot, gitIdentity } = useApp(),
     t = useT(),
     sections = useSections();
   const [section, , title] = sections.find(([key]) => key === page)!;
@@ -832,6 +832,24 @@ export function Settings() {
           ))}
         </nav>
         <section className="min-w-0">
+          {section === "forge" && (
+            <div className="stack mb-8">
+              <div className="row justify-between">
+                <h2>{t("Git commit identity", "Git 提交身份")}</h2>
+                <Button size="sm" onClick={() => show(<GitIdentityForm />)}>
+                  {gitIdentity ? t("Edit", "编辑") : t("Configure", "配置")}
+                </Button>
+              </div>
+              <p className="break-words">
+                {gitIdentity
+                  ? `${gitIdentity.name} <${gitIdentity.email}>`
+                  : t(
+                      "Required before sending a message",
+                      "发送消息前需要配置",
+                    )}
+              </p>
+            </div>
+          )}
           {section === "prompts" && <Instructions />}
           {section === "runners" && (
             <div className="stack mb-8">
