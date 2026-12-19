@@ -250,6 +250,13 @@ function resourceTools(client) {
   ];
 }
 
+export function mcpAuthHeaders({ token, tokenHeader }) {
+  if (!token) return {};
+  return tokenHeader === "x-api-key"
+    ? { "x-api-key": token }
+    : { Authorization: `Bearer ${token}` };
+}
+
 export async function connectMcp(input, send, call, exec) {
   const clients = [];
   let http;
@@ -281,7 +288,7 @@ export async function connectMcp(input, send, call, exec) {
             transport = new StreamableHttpTransport({
               url: endpoint,
               fetch: http.fetch,
-              headers: token ? { Authorization: `Bearer ${token}` } : {},
+              headers: mcpAuthHeaders(server),
             });
           } else {
             const env = Object.fromEntries(

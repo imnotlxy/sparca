@@ -46,6 +46,7 @@ export type Service = {
   models?: Model[];
   enabled?: boolean;
   tokenRef?: string;
+  tokenHeader?: "Authorization" | "x-api-key";
   permissions?: Rules;
   overrides?: Record<string, Rules>;
 };

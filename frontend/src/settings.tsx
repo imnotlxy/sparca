@@ -218,7 +218,12 @@ function ServiceForm({ item }: { item: Service }) {
               setChecking(false);
             }
           }
-          return saveService({ ...service, tokenRef });
+          return saveService({
+            ...service,
+            tokenRef,
+            tokenHeader:
+              data.get("tokenHeader") === "x-api-key" ? "x-api-key" : undefined,
+          });
         }
         if (!ssh) return saveService(service);
         setChecking(true);
@@ -349,7 +354,17 @@ function ServiceForm({ item }: { item: Service }) {
           {address.startsWith("https://") && (
             <>
               <label>
-                Bearer token
+                {t("Authentication", "认证方式")}
+                <select
+                  name="tokenHeader"
+                  defaultValue={item.tokenHeader ?? "Authorization"}
+                >
+                  <option value="Authorization">Bearer</option>
+                  <option value="x-api-key">x-api-key</option>
+                </select>
+              </label>
+              <label>
+                {t("Token or API key", "令牌或 API 密钥")}
                 <input
                   name="token"
                   type="password"
@@ -363,7 +378,7 @@ function ServiceForm({ item }: { item: Service }) {
               {item.tokenRef && address === item.endpoint && (
                 <label className="row">
                   <input type="checkbox" name="forget" />
-                  {t("Remove token", "移除令牌")}
+                  {t("Remove credential", "移除凭据")}
                 </label>
               )}
             </>
