@@ -221,6 +221,8 @@ function MessageBody({ text }: { text: string }) {
 
 function AgentCard({ entry: e }: { entry: Entry }) {
   const t = useT();
+  const [open, setOpen] = useState(false);
+  const message = e.summary ?? e.text;
   const id = e.sender?.id ?? e.agentId;
   const agent = useApp((s) => s.sessions.find((a) => a.id === id));
   const label = e.outcome
@@ -235,19 +237,32 @@ function AgentCard({ entry: e }: { entry: Entry }) {
   return (
     <div className="entry">
       <div className="agent-card">
-        <button
-          disabled={!agent}
-          onClick={() => agent && go("chat", agent.id)}
-          className="row w-full text-left"
-        >
-          {e.name === "agent_send" ? <Send /> : <Bot />}
-          <small>{label}</small>
-          <b className="truncate">{agent?.name ?? e.sender?.name ?? e.title}</b>
-          <ArrowUpRight className="ml-auto" />
-        </button>
-        {(e.summary || e.text) && (
+        <div className="flex">
+          <button
+            className="row grow text-left"
+            disabled={!message}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {message && <ChevronRight className={open ? "rotate-90" : ""} />}
+            {e.name === "agent_send" ? <Send /> : <Bot />}
+            <small>{label}</small>
+            <b className="truncate">
+              {agent?.name ?? e.sender?.name ?? e.title}
+            </b>
+          </button>
+          {agent && (
+            <button
+              title={t("Open conversation", "打开对话")}
+              onClick={() => go("chat", agent.id)}
+            >
+              <ArrowUpRight />
+            </button>
+          )}
+        </div>
+        {open && (
           <div className="markdown">
-            <MessageBody text={e.summary ?? e.text} />
+            <MessageBody text={message} />
           </div>
         )}
       </div>
