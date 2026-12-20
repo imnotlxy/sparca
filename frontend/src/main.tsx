@@ -12,6 +12,7 @@ import {
   Settings2,
   Folder,
   ChevronDown,
+  ChevronRight,
   MessageSquare,
   ArchiveRestore,
   Search,
@@ -167,33 +168,54 @@ function Sidebar() {
       .filter((s) => s.name.toLowerCase().includes(filter?.toLowerCase() || ""))
       .map((s) => s.root ?? s.id),
   );
-  function agents(parent: string): React.ReactNode {
-    const items = children.get(parent);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  function sessionRow(s: Session): React.ReactNode {
+    const agents = children.get(s.id);
+    const key = filter ? `search:${s.id}` : s.id;
+    const open = expanded[key] ?? !!filter;
     return (
-      items && (
-        <div className="agent-tree">
-          {items.map((s) => (
-            <div key={s.id}>
-              <button
-                className={
-                  "row agent-link " + (active === s.id ? "active" : "")
-                }
-                onClick={() => go("chat", s.id)}
-              >
-                <Bot />
-                <span className="truncate">{s.name}</span>
-                {s.activity !== "idle" && (
-                  <LoaderCircle
-                    className="ml-auto animate-spin"
-                    aria-label={s.activity}
-                  />
-                )}
-              </button>
-              {agents(s.id)}
-            </div>
-          ))}
+      <div key={s.id}>
+        <div
+          className={
+            (s.parent ? "agent-link" : "session") +
+            " row " +
+            (active === s.id ? "active" : "")
+          }
+        >
+          {agents && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-expanded={open}
+              title={
+                open
+                  ? t("Collapse subagents", "折叠子代理")
+                  : t("Expand subagents", "展开子代理")
+              }
+              onClick={() => setExpanded({ ...expanded, [key]: !open })}
+            >
+              {open ? <ChevronDown /> : <ChevronRight />}
+            </Button>
+          )}
+          <button
+            className="row grow h-full text-left"
+            onClick={() => go("chat", s.id)}
+          >
+            {s.parent && <Bot />}
+            <span className="truncate">{s.name}</span>
+            {s.parent && s.activity !== "idle" && (
+              <LoaderCircle
+                className="ml-auto animate-spin"
+                aria-label={s.activity}
+              />
+            )}
+          </button>
+          {!s.parent && <SessionMenu session={s} />}
         </div>
-      )
+        {agents && open && (
+          <div className="agent-tree">{agents.map(sessionRow)}</div>
+        )}
+      </div>
     );
   }
   const groups = Map.groupBy(
@@ -267,22 +289,7 @@ function Sidebar() {
               {group || t("Ungrouped", "未分组")}
               <ChevronDown className="ml-auto" />
             </summary>
-            {items.map((s) => (
-              <div key={s.id}>
-                <div
-                  className={"session row " + (s.id === active ? "active" : "")}
-                >
-                  <button
-                    className="truncate grow text-left"
-                    onClick={() => go("chat", s.id)}
-                  >
-                    {s.name}
-                  </button>
-                  <SessionMenu session={s} />
-                </div>
-                {agents(s.id)}
-              </div>
-            ))}
+            {items.map(sessionRow)}
           </details>
         ))}
       </div>
