@@ -656,10 +656,15 @@ async fn mcp_only_accepts_http_endpoints_without_embedded_credentials() {
         ("npx example", 400),
         ("file:///tmp/server", 400),
         ("https://user:password@example.org", 400),
+        ("http://user:password@example.org", 400),
         ("http://localhost:3000/mcp", 200),
     ] {
-        let config =
-            json!({"services":[{"id":"tools","kind":"mcp","enabled":true,"endpoint":endpoint}]});
+        let secret = json!({"kind":"mcp","host":endpoint,"key":"tools","value":"api-key"});
+        let reference = request(&http, "PUT", "secrets", secret, status).await;
+        let config = json!({"services":[{
+            "id":"tools","kind":"mcp","enabled":true,"endpoint":endpoint,
+            "tokenRef":reference["ref"],"tokenHeader":"x-api-key"
+        }]});
         request(&http, "PUT", "settings", config, status).await;
     }
 }
