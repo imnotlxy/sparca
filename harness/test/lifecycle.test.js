@@ -134,7 +134,7 @@ test("Pi keeps independent conversations on one workspace and discovers MCP once
       ],
       mcp: [{ name: "fixture", id: "fixture", endpoint: endpoint + "/mcp" }],
       skills: [],
-      forges: [],
+      forges: [{ id: "github", endpoint: "https://github.com" }],
       files: [],
       redact: [],
       repositories: [],
@@ -173,6 +173,7 @@ test("Pi keeps independent conversations on one workspace and discovers MCP once
   assert.match(JSON.stringify(requests[1].messages.at(-1)), /greeting/);
   for (const req of requests) {
     assert.ok(req.tools.some((t) => t.function.name === "codemode"));
+    assert.ok(req.tools.some((t) => t.function.name === "mcp__Sparca__push"));
     assert.ok(
       !req.tools.some((t) => t.function.name.startsWith("mcp__fixture")),
     );
