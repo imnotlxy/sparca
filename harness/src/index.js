@@ -145,7 +145,7 @@ async function run(input, { send, signal }, agents) {
       settingsManager,
       resourceLoader,
       sessionManager: SessionManager.continueRecent(cwd, agentDir),
-      tools: names,
+      tools: [...names, "mcp__*"],
       customTools,
     });
     if (servers.length) await session.bindExtensions({});
