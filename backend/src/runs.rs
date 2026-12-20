@@ -1,9 +1,8 @@
 use super::*;
 use devices::Engine;
 use serde::Deserialize;
-use std::{collections::HashMap, process::Stdio};
+use std::{collections::HashMap, time::Duration};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
     sync::{Mutex, OwnedMutexGuard, oneshot},
 };
@@ -19,7 +18,114 @@ pub struct Container {
     engine: Option<Engine>,
     network: Option<network::Network>,
     repositories: Vec<String>,
-    mounted: bool,
+    worker: Option<harness::Harness>,
+    workspace: Option<(String, Value)>,
+    idle: Option<oneshot::Sender<()>>,
+    retire: bool,
+}
+
+impl Container {
+    async fn stop(&mut self, app: &App) -> anyhow::Result<()> {
+        let mut live = std::mem::replace(
+            self,
+            Self {
+                root: self.root,
+                ..Default::default()
+            },
+        );
+        if let Some(worker) = live.worker.take() {
+            worker.close().await;
+        }
+        if let Some((name, env)) = live.workspace {
+            let engine = live.engine.as_ref().unwrap();
+            network::stop(engine, &name, &env, false).await?;
+            stopped_cache(app, engine, &env, &name).await?;
+            mark(app, &name, false).await?;
+        }
+        Ok(())
+    }
+
+    fn schedule_stop(&mut self, app: App, shared: Arc<Mutex<Self>>) -> tokio::task::JoinHandle<()> {
+        let (hold, mut wake) = oneshot::channel();
+        self.idle = Some(hold);
+        let mut minutes = app.idle_minutes.subscribe();
+        let since = tokio::time::Instant::now();
+        tokio::spawn(async move {
+            loop {
+                let delay = Duration::from_secs(minutes.borrow_and_update().saturating_mul(60));
+                let mut live = tokio::select! {
+                    biased;
+                    _ = &mut wake => return,
+                    _ = minutes.changed() => continue,
+                    live = async {
+                        tokio::time::sleep(delay.saturating_sub(since.elapsed())).await;
+                        shared.lock().await
+                    } => live,
+                };
+                if wake.try_recv() == Err(oneshot::error::TryRecvError::Closed) {
+                    return;
+                }
+                if let Err(e) = live.stop(&app).await {
+                    eprintln!("Workspace shutdown: {e}");
+                }
+                return;
+            }
+        })
+    }
+}
+
+pub async fn retire(app: &App, root: Uuid) -> Result<()> {
+    let shared = app
+        .containers
+        .lock()
+        .await
+        .get(&root)
+        .and_then(|entry| entry.upgrade());
+    if let Some(shared) = shared {
+        let mut live = shared.lock().await;
+        if live.users == 0 {
+            live.stop(app).await.map_err(Error::internal)?;
+        } else {
+            live.retire = true;
+        }
+    }
+    Ok(())
+}
+
+pub async fn shutdown(app: &App) {
+    for (_, stop) in app.running.lock().await.drain() {
+        let _ = stop.send(());
+    }
+    let roots: Vec<_> = app
+        .containers
+        .lock()
+        .await
+        .values()
+        .filter_map(|entry| entry.upgrade())
+        .collect();
+    let mut closing = tokio::task::JoinSet::new();
+    for shared in roots {
+        let app = app.clone();
+        closing.spawn(async move {
+            let mut activity = app.activity.subscribe();
+            loop {
+                let mut live = shared.lock().await;
+                if live.users == 0 {
+                    return live.stop(&app).await;
+                }
+                drop(live);
+                activity.changed().await?;
+            }
+        });
+    }
+    while let Some(result) = closing.join_next().await {
+        if let Err(e) = result
+            .map_err(anyhow::Error::from)
+            .and_then(|result| result)
+        {
+            eprintln!("Workspace shutdown: {e}");
+        }
+    }
 }
 
 async fn shared_container(app: &App, id: Uuid) -> Result<Arc<Mutex<Container>>> {
@@ -228,7 +334,10 @@ async fn execute(
         credentials.into_iter().partition(|c| c["kind"] == "header");
     variables.extend(git);
     let shared = OwnedMutexGuard::mutex(&container).clone();
-    if container.users == 0 {
+    if container.users == 0 && env["replaceBootstrap"] == true {
+        container.stop(app).await?;
+    }
+    if container.lock.is_none() {
         container.engine = Some(Engine::connect(app, &env).await?);
         let lock = std::fs::File::open(&home)?;
         let lock = tokio::task::spawn_blocking(move || {
@@ -239,8 +348,10 @@ async fn execute(
         mark(app, &name, true).await?;
         container.lock = Some(lock);
     }
+    container.idle.take();
     container.users += 1;
     let mut guard = Some(container);
+    let mut turn = None;
     let task = async {
         let live = &mut **guard.as_mut().unwrap();
         let engine = live.engine.as_ref().unwrap();
@@ -249,7 +360,7 @@ async fn execute(
         } else {
             "ready"
         });
-        if live.users == 1 {
+        if live.network.is_none() {
             if env["replaceBootstrap"] == true {
                 network::stop(engine, &name, &env, true).await?;
                 let key = name.clone();
@@ -358,10 +469,7 @@ async fn execute(
                 }
                 tokio::fs::write(&ready, "").await?;
             }
-        } else {
-            prompt["mounted"] = json!(live.mounted);
         }
-        let network = live.network.as_ref().unwrap();
         prompt["variables"] = json!(variables);
         prompt["redact"] = Value::Array(
             redact
@@ -380,18 +488,9 @@ async fn execute(
                 .map(|s| json!({"id":s["id"],"endpoint":s["endpoint"]}))
                 .collect::<Vec<_>>()
         );
-        prompt["networkEnv"] = json!(
-            network
-                .args
-                .iter()
-                .filter(|arg| arg.to_ascii_lowercase().contains("_proxy="))
-                .collect::<Vec<_>>()
-        );
-        prompt["ca"] = json!(network.certificate);
         prompt["autoName"] = json!(auto_name && root == id && prompt["steering"] != true);
         prompt["home"] = json!(agent_dir);
         prompt["agentId"] = json!(id);
-        prompt["runId"] = json!(run);
         prompt["transfer"] = json!(files::directory(app, id));
         prompt["container"] = json!(name);
         prompt["instructions"] = settings["instructions"].clone();
@@ -414,25 +513,16 @@ async fn execute(
             );
         }
         let mut tested = None;
-        let mut cmd = harness();
-        engine.configure(&mut cmd);
-        if live.users > 1 {
+        if live.worker.as_ref().is_none_or(|worker| !worker.alive()) {
+            let mut cmd = harness();
+            engine.configure(&mut cmd);
+            live.worker = Some(harness::Harness::start(cmd)?);
+        }
+        let active = turn.insert(live.worker.as_ref().unwrap().prompt(run, prompt)?);
+        if env["draft"] != true {
             guard.take();
         }
-        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
-        let mut input = child.stdin.take().unwrap();
-        input.write_all(format!("{prompt}\n").as_bytes()).await?;
-        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        while let Some(line) = lines.next_line().await? {
-            let event: Value = serde_json::from_str(&line)?;
-            if event["type"] == "prepared" {
-                if env["draft"] != true
-                    && let Some(mut live) = guard.take()
-                {
-                    live.mounted = event["mounted"] == true;
-                }
-                continue;
-            }
+        while let Some(event) = active.next().await? {
             if event["type"] == "environment" && env["draft"] == true {
                 let live = guard.as_ref().unwrap();
                 let rt = environment::Runtime {
@@ -450,7 +540,7 @@ async fn execute(
                     Ok(data) => json!({"id":event["id"],"data":data}),
                     Err(err) => json!({"id":event["id"],"error":format!("{err:#}")}),
                 };
-                input.write_all(format!("{response}\n").as_bytes()).await?;
+                active.respond(response)?;
                 continue;
             }
             if event["type"] == "forge" || event["type"] == "agent" {
@@ -465,37 +555,33 @@ async fn execute(
                     Ok(data) => json!({"id":event["id"],"data":data}),
                     Err(e) => json!({"id":event["id"],"error":e.1}),
                 };
-                input.write_all(format!("{response}\n").as_bytes()).await?;
+                active.respond(response)?;
                 continue;
-            }
-            if event["type"] == "error" {
-                anyhow::bail!("{}", event["text"].as_str().unwrap_or("Pi error"))
             }
             app.append(run, event)
                 .await
                 .map_err(|e| anyhow::anyhow!(e.1))?;
         }
-        anyhow::ensure!(child.wait().await?.success(), "Pi exited unexpectedly");
         Ok(true)
     };
     let result = tokio::select! {biased; _=&mut stopped=>Ok(false),result=task=>result};
+    if let Some(mut active) = turn
+        && !matches!(result, Ok(true))
+    {
+        active.cancel().await;
+    }
     let mut live = match guard {
         Some(live) => live,
-        None => shared.lock_owned().await,
+        None => shared.clone().lock_owned().await,
     };
+    live.workspace = Some((name, env));
     live.users -= 1;
     if live.users == 0 {
-        let finished = std::mem::replace(
-            &mut *live,
-            Container {
-                root,
-                ..Default::default()
-            },
-        );
-        let engine = finished.engine.as_ref().unwrap();
-        network::stop(engine, &name, &env, false).await?;
-        stopped_cache(app, engine, &env, &name).await?;
-        mark(app, &name, false).await?;
+        if live.retire || live.worker.is_none() || *app.idle_minutes.borrow() == 0 {
+            live.stop(app).await?;
+        } else {
+            live.schedule_stop(app.clone(), shared);
+        }
     }
     result
 }
@@ -663,6 +749,44 @@ pub async fn recover(app: App) {
         if let Err(e) = reconcile(&app).await {
             eprintln!("Workspace recovery: {e}")
         }
-        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn resuming_cancels_idle_shutdown_and_retirement_waits_for_all_agents() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        let root = Uuid::new_v4();
+        let shared = Arc::new(Mutex::new(Container {
+            root,
+            ..Default::default()
+        }));
+        app.containers
+            .lock()
+            .await
+            .insert(root, Arc::downgrade(&shared));
+        let timer = {
+            let mut live = shared.lock().await;
+            let timer = live.schedule_stop(app.clone(), shared.clone());
+            live.idle.take();
+            live.users = 2;
+            timer
+        };
+        timer.await.unwrap();
+        retire(&app, root).await.unwrap();
+        let mut live = shared.lock().await;
+        assert!(live.retire);
+        assert_eq!(live.users, 2);
+        live.users = 0;
+        let timer = live.schedule_stop(app.clone(), shared.clone());
+        drop(live);
+        app.idle_minutes.send_replace(0);
+        timer.await.unwrap();
+        assert!(!shared.lock().await.retire);
     }
 }

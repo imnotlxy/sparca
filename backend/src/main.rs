@@ -7,6 +7,7 @@ mod environment;
 mod events;
 mod files;
 mod forge;
+mod harness;
 mod network;
 mod providers;
 mod repositories;
@@ -75,6 +76,7 @@ struct App {
     activity: tokio::sync::watch::Sender<Uuid>,
     running: runs::Running,
     containers: runs::Containers,
+    idle_minutes: tokio::sync::watch::Sender<u64>,
     dispatch: Arc<tokio::sync::Notify>,
     cleanup: Arc<tokio::sync::Mutex<()>>,
     builds: environment::Builds,
@@ -242,6 +244,7 @@ async fn promote(
             Ok((env, source, trial, settings))
         })
         .await?;
+    runs::retire(&app, id).await?;
     environment::device(&mut approved, &settings)?;
     if approved["device"] == trial.1["device"] && approved["cacheRoot"] == trial.1["cacheRoot"] {
         let result = async {
@@ -285,6 +288,11 @@ async fn settings(State(app): State<App>, Json(mut data): Json<Value>) -> Result
         && !days.is_u64()
     {
         return Err(Error::invalid("Invalid container TTL"));
+    }
+    if let Some(minutes) = data.get("idleMinutes")
+        && !minutes.is_u64()
+    {
+        return Err(Error::invalid("Expected nonnegative idle minutes"));
     }
     let mut skills = std::collections::HashSet::from(["environment-authoring"]);
     let mut ids = std::collections::HashSet::new();
@@ -347,6 +355,7 @@ async fn settings(State(app): State<App>, Json(mut data): Json<Value>) -> Result
         Ok(Json(data))
     })
     .await
+    .inspect(|data| { app.idle_minutes.send_replace(data["idleMinutes"].as_u64().unwrap_or(30)); })
 }
 
 async fn save_session(
@@ -377,50 +386,55 @@ async fn save_session(
     let rev = revision(&data)?;
     data["revision"] = json!(rev + 1);
     data["id"] = json!(id);
-    app.db(move |db| {
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let db = &tx;
-        if rev == 0 {
-            if data["repositories"] != json!([]) {
-                return Err(Error::invalid("Repositories belong to the environment"));
+    let saved = app
+        .db(move |db| {
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let db = &tx;
+            if rev == 0 {
+                if data["repositories"] != json!([]) {
+                    return Err(Error::invalid("Repositories belong to the environment"));
+                }
+            } else {
+                let previous: Value = rusqlite::OptionalExtension::optional(db.query_row(
+                    "SELECT data FROM sessions WHERE id=? AND data->>'revision'=?",
+                    params![id.to_string(), rev],
+                    |r| r.get(0),
+                ))?
+                .ok_or_else(Error::conflict)?;
+                if data["autoName"] == true && previous["autoName"] != true {
+                    data["name"] = previous["name"].clone();
+                    data.as_object_mut().unwrap().remove("autoName");
+                }
+                if ["env", "repositories", "branches", "draft"]
+                    .iter()
+                    .any(|k| previous[*k] != data[*k])
+                {
+                    return Err(Error::invalid("Cannot change the session environment"));
+                }
             }
-        } else {
-            let previous: Value = rusqlite::OptionalExtension::optional(db.query_row(
-                "SELECT data FROM sessions WHERE id=? AND data->>'revision'=?",
-                params![id.to_string(), rev],
-                |r| r.get(0),
-            ))?
-            .ok_or_else(Error::conflict)?;
-            if data["autoName"] == true && previous["autoName"] != true {
-                data["name"] = previous["name"].clone();
-                data.as_object_mut().unwrap().remove("autoName");
+            secrets::resolve(db, &data["draft"])?;
+            let sql = if rev == 0 {
+                "INSERT INTO sessions(id,data) VALUES(?1,?2) ON CONFLICT DO NOTHING"
+            } else {
+                "UPDATE sessions SET data=?2 WHERE id=?1 AND data->>'revision'=?3"
+            };
+            let changed = if rev == 0 {
+                db.execute(sql, params![id.to_string(), data])?
+            } else {
+                db.execute(sql, params![id.to_string(), data, rev])?
+            };
+            if changed == 0 {
+                return Err(Error::conflict());
             }
-            if ["env", "repositories", "branches", "draft"]
-                .iter()
-                .any(|k| previous[*k] != data[*k])
-            {
-                return Err(Error::invalid("Cannot change the session environment"));
-            }
-        }
-        secrets::resolve(db, &data["draft"])?;
-        let sql = if rev == 0 {
-            "INSERT INTO sessions(id,data) VALUES(?1,?2) ON CONFLICT DO NOTHING"
-        } else {
-            "UPDATE sessions SET data=?2 WHERE id=?1 AND data->>'revision'=?3"
-        };
-        let changed = if rev == 0 {
-            db.execute(sql, params![id.to_string(), data])?
-        } else {
-            db.execute(sql, params![id.to_string(), data, rev])?
-        };
-        if changed == 0 {
-            return Err(Error::conflict());
-        }
-        tx.commit()?;
-        Ok(Json(data))
-    })
-    .await
-    .inspect(|_| app.dispatch.notify_one())
+            tx.commit()?;
+            Ok(Json(data))
+        })
+        .await?;
+    app.dispatch.notify_one();
+    if saved["archived"] == true {
+        runs::retire(&app, id).await?;
+    }
+    Ok(saved)
 }
 
 async fn delete_session(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
@@ -436,6 +450,7 @@ async fn delete_session(State(app): State<App>, Path(id): Path<Uuid>) -> Result<
         Ok(members)
     })
     .await?;
+    runs::retire(&app, id).await?;
     runs::cleanup(&app).await.map_err(Error::internal)?;
     for member in members {
         files::remove(&app, member.parse().map_err(Error::internal)?).await?;
@@ -458,9 +473,17 @@ async fn main() -> anyhow::Result<()> {
         env::var("SPARCA_BIND").unwrap_or_else(|_| "127.0.0.1:3030".into()),
     )
     .await?;
-    tokio::spawn(runs::recover(app.clone()));
-    tokio::spawn(runs::steer(app.clone()));
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let recovery = tokio::spawn(runs::recover(app.clone()));
+    let steering = tokio::spawn(runs::steer(app.clone()));
     println!("Sparca http://{}", listener.local_addr()?);
-    axum::serve(listener, router(app)).await?;
-    Ok(())
+    let result = tokio::select! {
+        served = axum::serve(listener, router(app.clone())) => served,
+        signal = tokio::signal::ctrl_c() => signal,
+        _ = terminate.recv() => Ok(()),
+    };
+    steering.abort();
+    recovery.abort();
+    runs::shutdown(&app).await;
+    Ok(result?)
 }

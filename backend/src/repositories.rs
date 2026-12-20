@@ -502,31 +502,7 @@ async fn checkout(
     container: &str,
     plan: CheckoutPlan,
 ) -> anyhow::Result<String> {
-    let CheckoutPlan {
-        repo,
-        path,
-        existing,
-    } = plan;
-    if existing {
-        let out = git(engine, container)
-            .args([
-                r#"cd "$1"; git branch --show-current; git rev-parse HEAD"#,
-                "inspect",
-                &path,
-            ])
-            .output()
-            .await?;
-        ensure!(
-            out.status.success(),
-            "Cannot inspect {path}; existing workspace preserved"
-        );
-        return Ok(format!(
-            "{path}: {}",
-            String::from_utf8_lossy(&out.stdout)
-                .trim()
-                .replace('\n', " ")
-        ));
-    }
+    let CheckoutPlan { repo, path, .. } = plan;
     let remote = Remote::new(app, &repo).await?;
     let (branch, sha, mut response) = remote.fetch(&repo.branch).await?;
     let mut ack = b"0008NAK\n".as_slice();
@@ -621,6 +597,10 @@ pub async fn attach(
     let mut paths = vec![];
     let mut failed = false;
     for plan in plans {
+        paths.push(plan.path.clone());
+        if plan.existing {
+            continue;
+        }
         let call = Uuid::new_v4();
         app.append(
             run,
@@ -634,9 +614,6 @@ pub async fn attach(
         app.append(run, event)
             .await
             .map_err(|e| anyhow::anyhow!(e.1))?;
-        if let Ok(path) = result {
-            paths.push(path)
-        }
     }
     ensure!(
         !failed,

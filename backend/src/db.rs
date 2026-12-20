@@ -11,8 +11,14 @@ impl App {
         agents::interrupt(&tx).map_err(|e| anyhow::anyhow!(e.1))?;
         tx.execute_batch("INSERT INTO events(session,run,data) SELECT session,id,json_object('type','finish','status','interrupted') FROM runs WHERE status='running';
                   UPDATE runs SET status='interrupted' WHERE status='running';")?;
+        let settings: Value =
+            tx.query_row("SELECT data FROM settings WHERE id=1", [], |r| r.get(0))?;
         tx.commit()?;
         Ok(Self {
+            idle_minutes: tokio::sync::watch::channel(
+                settings["idleMinutes"].as_u64().unwrap_or(30),
+            )
+            .0,
             home: Arc::new(home.canonicalize()?),
             revocations: tokio::sync::watch::channel(()).0,
             changes: tokio::sync::watch::channel(Uuid::nil()).0,
@@ -54,7 +60,7 @@ pub fn initialize(home: &Path) -> anyhow::Result<Connection> {
     db.execute_batch("PRAGMA journal_mode=WAL;")?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    anyhow::ensure!(version <= 15, "Unsupported database version: {version}");
+    anyhow::ensure!(version <= 16, "Unsupported database version: {version}");
     if version < 1 {
         tx.execute_batch(
             "CREATE TABLE sessions(id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -166,6 +172,19 @@ pub fn initialize(home: &Path) -> anyhow::Result<Connection> {
         tx.execute_batch("CREATE INDEX session_names ON events(seq) WHERE data->>'type'='session_name';
                 CREATE INDEX user_models ON events(seq) WHERE data->>'type'='user' AND data->>'steering' IS NOT 1;
                 PRAGMA user_version=15;")?;
+    }
+    if version < 16 {
+        let mut settings: Value =
+            tx.query_row("SELECT data FROM settings WHERE id=1", [], |r| r.get(0))?;
+        if let Some(services) = settings["services"].as_array_mut() {
+            for service in services {
+                if service["kind"] == "mcp" && !secrets::mcp_endpoint(service) {
+                    service["enabled"] = json!(false);
+                }
+            }
+            tx.execute("UPDATE settings SET data=? WHERE id=1", [settings])?;
+        }
+        tx.pragma_update(None, "user_version", 16)?;
     }
     tx.commit()?;
     Ok(db)

@@ -603,6 +603,65 @@ async fn credentials_are_write_only_and_bound_to_their_destination() {
     request(&http, "PUT", "settings", settings(reference), 400).await;
 }
 
+#[test]
+fn upgrading_disables_stdio_without_disrupting_http_mcp() {
+    let dir = tempdir().unwrap();
+    let db = db::initialize(dir.path()).unwrap();
+    let mut settings = json!({"services":[
+        {"kind":"mcp","enabled":true,"endpoint":"npx example"},
+        {"kind":"mcp","enabled":true,"endpoint":"https://example.org/mcp"}
+    ]});
+    db.execute("UPDATE settings SET data=?", [&settings])
+        .unwrap();
+    db.pragma_update(None, "user_version", 15).unwrap();
+    drop(db);
+    let db = db::initialize(dir.path()).unwrap();
+    let saved: Value = db
+        .query_row("SELECT data FROM settings", [], |r| r.get(0))
+        .unwrap();
+    settings["services"][0]["enabled"] = json!(false);
+    assert_eq!(saved, settings);
+    assert_eq!(
+        secrets::mcp(&db, &saved).unwrap(),
+        [saved["services"][1].clone()]
+    );
+}
+
+#[tokio::test]
+async fn worker_idle_minutes_are_independent_of_container_deletion() {
+    let dir = tempdir().unwrap();
+    let app = test_app(dir.path());
+    let http = router(app.clone());
+    assert_eq!(*app.idle_minutes.borrow(), 30);
+    request(&http, "PUT", "settings", json!({"idleMinutes":-1}), 400).await;
+    request(
+        &http,
+        "PUT",
+        "settings",
+        json!({"idleMinutes":0,"containerTtlDays":7}),
+        200,
+    )
+    .await;
+    assert_eq!(*app.idle_minutes.borrow(), 0);
+    assert_eq!(*test_app(dir.path()).idle_minutes.borrow(), 0);
+}
+
+#[tokio::test]
+async fn mcp_only_accepts_http_endpoints_without_embedded_credentials() {
+    let dir = tempdir().unwrap();
+    let http = router(test_app(dir.path()));
+    for (endpoint, status) in [
+        ("npx example", 400),
+        ("file:///tmp/server", 400),
+        ("https://user:password@example.org", 400),
+        ("http://localhost:3000/mcp", 200),
+    ] {
+        let config =
+            json!({"services":[{"id":"tools","kind":"mcp","enabled":true,"endpoint":endpoint}]});
+        request(&http, "PUT", "settings", config, status).await;
+    }
+}
+
 #[tokio::test]
 async fn mcp_tokens_survive_disable_and_restart_but_cannot_be_retargeted() {
     let dir = tempdir().unwrap();
@@ -741,7 +800,7 @@ async fn connected_forge_lists_default_branch_until_revoked() {
     app.start(id, run, json!({"type":"user"})).await.unwrap();
     let attach = async || repositories::attach(&app, id, run, &engine, &name).await;
     let checkout = attach().await.unwrap();
-    let root = checkout[0].split(':').next().unwrap();
+    let root = &checkout[0];
     engine
         .run(&[
             "exec",
@@ -782,6 +841,10 @@ async fn connected_forge_lists_default_branch_until_revoked() {
             .await
             .is_err()
     );
+    engine
+        .run(&["exec", "-w", root, &name, "mv", ".git", ".git.saved"])
+        .await
+        .unwrap();
     assert_eq!(checkout, attach().await.unwrap());
     assert_eq!(
         engine

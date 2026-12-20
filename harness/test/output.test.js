@@ -6,7 +6,7 @@ import {
   DEFAULT_MAX_LINES,
 } from "@earendil-works/pi-coding-agent";
 import { containerExec, tools } from "../src/tools.js";
-import { connectMcp } from "../src/mcp.js";
+import { forgeTools } from "../src/mcp.js";
 
 test(
   "Pi output is recoverable from inside the workspace",
@@ -69,14 +69,8 @@ test(
       bytes,
     );
     const body = "abc".repeat(DEFAULT_MAX_BYTES) + secret + "end";
-    const mcp = await connectMcp(
-      { container, redact: [secret], mcp: [], forges: [{}] },
-      () => {},
-      async () => ({ data: body }),
-      exec,
-    );
-    t.after(() => mcp.close());
-    const result = await mcp.tools[0].execute("", { repo: "a/b" });
+    const forge = forgeTools(async () => ({ data: body }), exec);
+    const result = await forge[0].execute("", { repo: "a/b" });
     assert.ok(result.content[0].text.includes(result.details.fullOutputPath));
     assert.equal(
       podman("exec", container, "cat", result.details.fullOutputPath),

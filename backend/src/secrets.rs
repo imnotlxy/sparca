@@ -100,6 +100,13 @@ pub fn prune(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+pub fn mcp_endpoint(service: &Value) -> bool {
+    let endpoint = service["endpoint"].as_str().unwrap_or_default();
+    (endpoint.starts_with("https://") || endpoint.starts_with("http://"))
+        && reqwest::Url::parse(endpoint)
+            .is_ok_and(|url| url.username().is_empty() && url.password().is_none())
+}
+
 pub fn mcp(db: &Connection, settings: &Value) -> Result<Vec<Value>> {
     let mut servers = vec![];
     for s in settings["services"]
@@ -113,6 +120,11 @@ pub fn mcp(db: &Connection, settings: &Value) -> Result<Vec<Value>> {
         }
         if s["enabled"] != true {
             continue;
+        }
+        if !mcp_endpoint(s) {
+            return Err(Error::invalid(
+                "Expected an HTTP(S) MCP URL without embedded credentials",
+            ));
         }
         let mut service = s.clone();
         if let Some(id) = s["tokenRef"].as_str() {

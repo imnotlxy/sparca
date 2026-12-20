@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { containerExec, tools } from "../src/tools.js";
 import { projectContext, workspaceSkills } from "../src/context.js";
-import { connectMcp } from "../src/mcp.js";
 
 test("explicit-only skills are available by command without advertising the body", () => {
   const skills = workspaceSkills(
@@ -32,7 +31,7 @@ test("explicit-only skills are available by command without advertising the body
 });
 
 test(
-  "Pi tools operate on container files and MCP resources",
+  "Pi tools operate on container files",
   { skip: !process.env.TEST_PODMAN },
   async (t) => {
     const podman = (...args) =>
@@ -100,7 +99,7 @@ test(
     await run("shell", {
       command: `echo root > CLAUDE.md; echo ignored > repo/AGENTS.md; echo chosen > repo/AGENTS.override.md`,
     });
-    const context = await projectContext(exec, ["/workspace/repo: main sha"]);
+    const context = await projectContext(exec, ["/workspace/repo"]);
     assert.deepEqual(
       context.map((x) => x.content.trim()),
       ["root", "chosen"],
@@ -111,40 +110,6 @@ test(
     assert.equal(
       (await run("read", { path: "picture" })).content[1].mimeType,
       "image/png",
-    );
-    const endpoint = `while read -r line; do
-    id=$(echo "$line" | sed -n 's/.*"id":\\([0-9]*\\).*/\\1/p')
-    case "$line" in
-      *notifications*) continue;;
-      *initialize*) result='{"protocolVersion":"2025-06-18","capabilities":{"resources":{}},"serverInfo":{"name":"fixture","version":"1"}}';;
-      *resources/list*) result='{"resources":[{"uri":"test://doc","name":"doc"}]}';;
-      *resources/templates/list*) result='{"resourceTemplates":[]}';;
-      *resources/read*) result='{"contents":[{"uri":"test://doc","text":"hello test-secret"}]}';;
-      *) exit 1;;
-    esac
-    echo "{\\"jsonrpc\\":\\"2.0\\",\\"id\\":$id,\\"result\\":$result}"
-  done`;
-    const mcp = await connectMcp(
-      {
-        container,
-        redact: [secret],
-        mcp: [{ id: "fixture", name: "fixture", endpoint }],
-        forges: [],
-      },
-      () => {},
-      null,
-      exec,
-    );
-    t.after(() => mcp.close());
-    const resource = (name, args) =>
-      mcp.tools.find((x) => x.name.endsWith(name)).execute("", args);
-    assert.match(
-      (await resource("list_resources", {})).content[0].text,
-      /test:\/\/doc/,
-    );
-    assert.match(
-      (await resource("read_resource", { uri: "test://doc" })).content[0].text,
-      /hello \[redacted\]/,
     );
   },
 );
