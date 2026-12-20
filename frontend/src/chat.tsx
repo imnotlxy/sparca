@@ -441,6 +441,12 @@ function Composer({
   const ready =
     !!model && (!!text.trim() || files.length > 0) && !running && !sending;
   const path = `sessions/${session.id}/runs/`;
+  function attach(incoming: File[]) {
+    request.current = undefined;
+    const attachments = incoming.map((file) => ({ file, id: newId() }));
+    setFiles((current) => [...current, ...attachments]);
+    setError("");
+  }
   async function send() {
     if (!ready) return;
     if (!useApp.getState().gitIdentity) {
@@ -525,6 +531,14 @@ function Composer({
               : t("Ask Sparca or describe a task…", "向 Sparca 提问或描述任务…")
           }
           value={text}
+          onPaste={(e) => {
+            const images = Array.from(e.clipboardData.files).filter((file) =>
+              file.type.startsWith("image/"),
+            );
+            if (!images.length) return;
+            e.preventDefault();
+            attach(images);
+          }}
           onChange={(e) => {
             request.current = undefined;
             setText(e.target.value);
@@ -547,16 +561,7 @@ function Composer({
             type="file"
             multiple
             onChange={(e) => {
-              request.current = undefined;
-              const next = [
-                ...files,
-                ...Array.from(e.target.files || [], (file) => ({
-                  file,
-                  id: newId(),
-                })),
-              ];
-              setFiles(next);
-              setError("");
+              if (e.target.files) attach(Array.from(e.target.files));
               e.target.value = "";
             }}
           />
