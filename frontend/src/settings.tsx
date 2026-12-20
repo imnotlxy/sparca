@@ -862,10 +862,7 @@ function Instructions() {
   return (
     <div className="stack mb-8">
       <small>
-        {t(
-          "Changes apply on the next run. AGENTS.md and skills are read-only under /opt/sparca.",
-          "更改从下一次运行起生效。AGENTS.md 和技能只读挂载在 /opt/sparca。",
-        )}
+        {t("Changes apply on the next run.", "更改从下一次运行起生效。")}
       </small>
       <label>
         AGENTS.md
