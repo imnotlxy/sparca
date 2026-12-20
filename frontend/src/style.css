@@ -295,8 +295,9 @@
     gap: 0;
     height: 35px;
   }
-  .session > button:first-child {
-    height: 100%;
+  .session > button[aria-expanded]:first-child {
+    margin-left: -26px;
+    margin-right: 2px;
   }
   .agent-tree {
     margin: 2px 0 6px 40px;
@@ -307,7 +308,9 @@
     margin-left: 15px;
   }
   .agent-link {
-    padding: 6px 9px;
+    padding: 0 9px;
+    height: 32px;
+    gap: 0;
     width: 100%;
     border-radius: 7px;
     font-size: 13px;
