@@ -148,6 +148,7 @@ type State = {
   instructions: string;
   gitIdentity?: { name: string; email: string };
   containerTtlDays: number;
+  idleMinutes: number;
   cacheRoot: string;
 };
 export const mobile = matchMedia("(max-width: 760px)");
@@ -168,6 +169,7 @@ export const useApp = create<State>(() => ({
   sessions: [],
   instructions: "",
   containerTtlDays: 7,
+  idleMinutes: 30,
   cacheRoot: "",
 }));
 export const update = useApp.setState;
@@ -233,6 +235,7 @@ const keys = [
   "instructions",
   "gitIdentity",
   "containerTtlDays",
+  "idleMinutes",
   "cacheRoot",
   "services",
   "envs",

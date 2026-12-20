@@ -181,15 +181,6 @@ pub async fn stop(engine: &Engine, name: &str, env: &Value, delete: bool) -> any
             &format!("{name}-trial-build"),
         ])
         .await?;
-    engine
-        .run(&[
-            "rm",
-            "-f",
-            "--ignore",
-            "--filter",
-            &format!("name=^{name}-mcp(-.*)?$"),
-        ])
-        .await?;
     if env["draft"] == true || delete {
         engine
             .run(&["rm", "-fv", "--ignore", &format!("{name}-trial")])

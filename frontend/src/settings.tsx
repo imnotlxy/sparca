@@ -359,7 +359,10 @@ function ServiceForm({ item }: { item: Service }) {
           {ssh
             ? t("Host", "主机")
             : kind === "mcp"
-              ? t("URL or command", "URL 或命令")
+              ? t(
+                  "HTTP(S) URL · from Sparca server",
+                  "HTTP(S) 地址 · 从 Sparca 服务器访问",
+                )
               : "Base URL"}
           <input
             required
@@ -367,7 +370,8 @@ function ServiceForm({ item }: { item: Service }) {
             onChange={(e) => setAddress(e.target.value)}
             readOnly={(kind === "forge" || kind === "providers") && !!item.auth}
             defaultValue={endpoint}
-            type={ssh || kind === "mcp" ? "text" : "url"}
+            type={ssh ? "text" : "url"}
+            pattern={kind === "mcp" ? "https?://.+" : undefined}
             placeholder={ssh ? "device.local" : "https://"}
           />
         </label>
@@ -882,7 +886,14 @@ function Instructions() {
   );
 }
 export function Settings() {
-  const { page, services, containerTtlDays, cacheRoot, gitIdentity } = useApp(),
+  const {
+      page,
+      services,
+      containerTtlDays,
+      idleMinutes,
+      cacheRoot,
+      gitIdentity,
+    } = useApp(),
     t = useT(),
     sections = useSections();
   const [section, , title] = sections.find(([key]) => key === page)!;
@@ -940,6 +951,29 @@ export function Settings() {
                   onBlur={(e) => update({ cacheRoot: e.target.value.trim() })}
                 />
               </label>
+              <label>
+                {t(
+                  "Stop idle agents and containers after (minutes)",
+                  "空闲多久后停止智能体和容器（分钟）",
+                )}
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  defaultValue={idleMinutes}
+                  onBlur={({ currentTarget }) => {
+                    if (currentTarget.reportValidity())
+                      update({ idleMinutes: currentTarget.valueAsNumber });
+                    else currentTarget.value = String(idleMinutes);
+                  }}
+                />
+              </label>
+              <small>
+                {t(
+                  "0 stops immediately. Stopping preserves files and chat history.",
+                  "0 表示立即停止。停止后保留文件和会话历史。",
+                )}
+              </small>
               <label>
                 {t("Keep idle containers", "空闲容器保留时间")}
                 <select

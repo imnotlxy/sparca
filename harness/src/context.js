@@ -5,7 +5,7 @@ import {
 import { cwd } from "./tools.js";
 
 export async function projectContext(exec, repositories) {
-  const roots = [cwd, ...repositories.map((repo) => repo.split(":", 1)[0])];
+  const roots = [cwd, ...repositories];
   const result = await exec([
     "sh",
     "-ec",

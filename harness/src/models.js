@@ -20,6 +20,8 @@ const levels = Object.keys(schema.$defs.ThinkingLevelMap.properties);
 const names = new Map();
 
 export function configure(services = []) {
+  for (const id of names.keys()) runtime.unregisterProvider(id);
+  names.clear();
   for (const service of services.filter((s) => s.kind === "providers")) {
     const { id, name, endpoint } = service;
     const base = builtins.get(id);
