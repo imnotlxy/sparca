@@ -426,6 +426,22 @@ const Bubble = memo(function Bubble({
 });
 
 type Timeline = ReturnType<typeof useTimeline>;
+function ImagePreview({ file }: { file: File }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const src = URL.createObjectURL(file);
+    setUrl(src);
+    return () => URL.revokeObjectURL(src);
+  }, [file]);
+  return (
+    <img
+      src={url}
+      alt={file.name}
+      className="h-20 min-w-0 rounded-lg object-contain"
+    />
+  );
+}
+
 function Composer({
   catalog,
   session,
@@ -528,19 +544,25 @@ function Composer({
       <div className="composer">
         <div className="row flex-wrap">
           {files.map(({ file, id }) => (
-            <Button
-              disabled={sending}
-              variant="outline"
-              size="sm"
-              key={id}
-              onClick={() => {
-                request.current = undefined;
-                setFiles(files.filter((x) => x.id !== id));
-              }}
-            >
-              <span className="truncate">{file.name}</span>
-              <X />
-            </Button>
+            <div key={id} className="row max-w-full rounded-lg border p-1 pl-2">
+              {file.type.startsWith("image/") ? (
+                <ImagePreview file={file} />
+              ) : (
+                <span className="truncate">{file.name}</span>
+              )}
+              <Button
+                disabled={sending}
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`${t("Remove", "移除")} ${file.name}`}
+                onClick={() => {
+                  request.current = undefined;
+                  setFiles(files.filter((x) => x.id !== id));
+                }}
+              >
+                <X />
+              </Button>
+            </div>
           ))}
         </div>
         <textarea
