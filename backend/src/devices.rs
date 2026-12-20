@@ -126,6 +126,15 @@ impl Engine {
         cmd
     }
 
+    pub async fn exists(&self, kind: &str, name: &str) -> anyhow::Result<bool> {
+        let status = self.command().args([kind, "exists", name]).status().await?;
+        anyhow::ensure!(
+            status.success() || status.code() == Some(1),
+            "Cannot inspect Podman {kind} {name}"
+        );
+        Ok(status.success())
+    }
+
     pub async fn run(&self, args: &[&str]) -> anyhow::Result<String> {
         let out = self.command().args(args).output().await?;
         anyhow::ensure!(

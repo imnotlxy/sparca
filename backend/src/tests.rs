@@ -800,9 +800,26 @@ async fn connected_forge_lists_default_branch_until_revoked() {
     .await
     .unwrap();
     app.start(id, run, json!({"type":"user"})).await.unwrap();
-    let attach = async || repositories::attach(&app, id, run, &engine, &name).await;
+    let ready = dir.path().join("ready");
+    let attach = async || repositories::attach(&app, id, run, &engine, &name, &repos, &ready).await;
     let checkout = attach().await.unwrap();
     let root = &checkout[0];
+    for empty in [false, true] {
+        std::fs::write(&ready, "").unwrap();
+        engine
+            .run(&["exec", &name, "rm", "-rf", root])
+            .await
+            .unwrap();
+        if empty {
+            engine.run(&["exec", &name, "mkdir", root]).await.unwrap();
+        }
+        assert_eq!(checkout, attach().await.unwrap());
+        assert!(!ready.exists());
+        engine
+            .run(&["exec", "-w", root, &name, "test", "-d", ".git"])
+            .await
+            .unwrap();
+    }
     engine
         .run(&[
             "exec",
@@ -855,6 +872,11 @@ async fn connected_forge_lists_default_branch_until_revoked() {
             .unwrap(),
         "saved"
     );
+    engine
+        .run(&["exec", &name, "rm", "-rf", root])
+        .await
+        .unwrap();
+    assert!(attach().await.is_err());
     engine.run(&["rm", "-ft", "0", &name]).await.unwrap();
     assert!(
         !request(&http, "GET", &format!("{session}/events"), Value::Null, 200)

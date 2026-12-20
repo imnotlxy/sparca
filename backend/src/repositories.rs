@@ -53,14 +53,10 @@ fn checkouts(db: &Connection, id: Uuid) -> Result<HashMap<(String, String), Stri
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub struct CheckoutPlan {
+struct CheckoutPlan {
     repo: Repo,
     path: String,
     existing: bool,
-}
-
-pub fn plan(db: &Connection, id: Uuid, repositories: &Value) -> Result<Vec<CheckoutPlan>> {
-    layout(repositories, checkouts(db, id)?)
 }
 
 pub fn normalize(repositories: &mut Value) -> Result<()> {
@@ -520,6 +516,7 @@ async fn checkout(
     let mut child = git(engine, container)
         .args([
             r#"
+        if test -d "$1"; then rmdir "$1"; fi
         mkdir "$1"
         cd "$1"
         trap 'rm -rf -- "$1"' EXIT
@@ -555,7 +552,8 @@ async fn checkout(
     let Some(id) = id else { return Ok(description) };
     app.db(move |db| {
         db.execute(
-            "INSERT INTO checkouts VALUES(?,?,?,?,?)",
+            "INSERT INTO checkouts VALUES(?,?,?,?,?)
+             ON CONFLICT(session,url,branch) DO UPDATE SET path=excluded.path,base_commit=excluded.base_commit",
             params![id.to_string(), repo.url, repo.branch, path, sha],
         )?;
         Ok(())
@@ -578,24 +576,51 @@ pub async fn trial(
     Ok(paths)
 }
 
+async fn verify_checkouts(
+    engine: &Engine,
+    container: &str,
+    plans: &mut [CheckoutPlan],
+) -> anyhow::Result<()> {
+    let recorded: Vec<_> = plans.iter_mut().filter(|plan| plan.existing).collect();
+    if recorded.is_empty() {
+        return Ok(());
+    }
+    let script = r#"
+        for path do
+            if test -e "$path/.git" || { test -d "$path" && test -n "$(ls -A "$path")"; }; then
+                printf 1
+            else
+                printf 0
+            fi
+        done
+    "#;
+    let mut args = vec!["exec", container, "sh", "-ec", script, "checkouts"];
+    args.extend(recorded.iter().map(|plan| plan.path.as_str()));
+    let present = engine.run(&args).await?;
+    for (plan, flag) in recorded.into_iter().zip(present.bytes()) {
+        plan.existing = flag == b'1';
+    }
+    Ok(())
+}
+
 pub async fn attach(
     app: &App,
     id: Uuid,
     run: Uuid,
     engine: &Engine,
     container: &str,
+    repositories: &Value,
+    ready: &std::path::Path,
 ) -> anyhow::Result<Vec<String>> {
-    let plans = app
-        .db(move |db| {
-            let data = db.query_row(
-                "SELECT coalesce(w.environment->'repositories',s.data->'repositories','[]') FROM sessions s LEFT JOIN workspaces w ON w.session=s.id WHERE s.id=?",
-                [id.to_string()],
-                |r| r.get(0),
-            )?;
-            plan(db, id, &data)
-        })
+    let recorded = app
+        .db(move |db| checkouts(db, id))
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
+    let mut plans = layout(repositories, recorded).map_err(|e| anyhow::anyhow!(e.1))?;
+    verify_checkouts(engine, container, &mut plans).await?;
+    if plans.iter().any(|plan| !plan.existing) && ready.try_exists()? {
+        tokio::fs::remove_file(ready).await?;
+    }
     let mut paths = vec![];
     let mut failed = false;
     for plan in plans {
