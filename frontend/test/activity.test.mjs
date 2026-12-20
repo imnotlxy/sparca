@@ -51,6 +51,18 @@ test("the summary distinguishes edits and commands and tracks unfinished work", 
   assert.equal(displayRows(calls, "compact")[0].pending, undefined);
 });
 
+test("failed tools and nonzero commands stay in their preset groups", () => {
+  const entries = [
+    calls[0],
+    { ...calls[1], error: true },
+    { ...calls[2], code: 1 },
+    { ...calls[3], error: true },
+  ];
+  assert.deepEqual(shape(entries, "compact"), [[0, 1, 2, 3]]);
+  assert.deepEqual(shape(entries, "detailed"), [[0, 1], 2, 3]);
+  assert.deepEqual(shape(entries, "quiet"), [1, 2, [3]]);
+});
+
 test("failures, files and decisions remain accessible even with activity hidden", () => {
   const entries = [
     { ...calls[0], error: true },

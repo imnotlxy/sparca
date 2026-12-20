@@ -48,8 +48,6 @@ export function displayRows(entries: Entry[], detail: Detail) {
       e.agentId ||
       e.name === "delegate_task" ||
       e.name === "agent_send" ||
-      e.error ||
-      e.code ||
       e.proposal ||
       e.files?.length
     ) {
@@ -58,7 +56,7 @@ export function displayRows(entries: Entry[], detail: Detail) {
     }
     const kind = category(e);
     const placement = presets[detail][kind];
-    if (placement === "hide") continue;
+    if (placement === "hide" && !e.error && !e.code) continue;
     if (placement !== "group") {
       rows.push(e);
       continue;
