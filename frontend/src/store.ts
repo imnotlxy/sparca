@@ -59,7 +59,9 @@ export type Credential = {
   value?: string;
   ref?: string;
 };
+export type GitRead = "attached" | "all";
 export type Environment = {
+  gitRead?: GitRead;
   id: string;
   name: string;
   image: string;
@@ -119,7 +121,8 @@ export const freshEnv = (): Environment => ({
   id: newId(),
   name: "",
   runner: "local",
-  image: "docker.io/library/alpine:3.20",
+  image:
+    "docker.io/alpine/git@sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1",
   script: "",
   afterCheckout: "",
   variables: {},
@@ -147,6 +150,7 @@ type State = {
   sessions: Session[];
   instructions: string;
   gitIdentity?: { name: string; email: string };
+  gitRead: GitRead;
   containerTtlDays: number;
   idleMinutes: number;
   cacheRoot: string;
@@ -170,6 +174,7 @@ export const useApp = create<State>(() => ({
   instructions: "",
   containerTtlDays: 7,
   idleMinutes: 30,
+  gitRead: "attached",
   cacheRoot: "",
 }));
 export const update = useApp.setState;
@@ -234,6 +239,7 @@ const keys = [
   "zh",
   "instructions",
   "gitIdentity",
+  "gitRead",
   "containerTtlDays",
   "idleMinutes",
   "cacheRoot",

@@ -3,7 +3,12 @@ import { api } from "./api";
 import { Box, Globe, Server, Plus, Pencil, KeyRound, X } from "lucide-react";
 import { Button } from "./ui/button";
 import { Form, Remove, Title } from "./common";
-import { Repositories, directories } from "./repositories";
+import {
+  Repositories,
+  directories,
+  GitReadField,
+  GitReadSummary,
+} from "./repositories";
 import {
   useApp,
   update,
@@ -272,6 +277,11 @@ export function EnvironmentForm({
           )}
         </small>
       </label>
+      <GitReadField
+        inherit
+        value={env.gitRead}
+        onChange={(gitRead) => set({ ...env, gitRead })}
+      />
       <label>
         {t("Network access", "网络权限")}
         <select {...field("network")}>
@@ -421,6 +431,7 @@ export function Environments() {
                 <KeyRound className="ml-auto" />
                 {env.credentials.length}
               </div>
+              <GitReadSummary value={env.gitRead} />
               <div className="row justify-between border-t pt-3">
                 <small>
                   {count} {t(count === 1 ? "session" : "sessions", "个会话")}
@@ -452,6 +463,7 @@ function NewSession({ initial }: { initial?: string }) {
   const [envName, setEnvName] = useState("");
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [branches, setBranches] = useState<Record<string, string>>({});
+  const [gitRead, setGitRead] = useState<Environment["gitRead"]>();
   const [network, setNetwork] = useState<Environment["network"]>("packages");
   const networks = useNetworks();
   const runners = useRunners();
@@ -482,6 +494,7 @@ function NewSession({ initial }: { initial?: string }) {
               ...freshEnv(),
               name: envName.trim(),
               network,
+              gitRead,
               runner,
               repositories: directories(repositories),
             },
@@ -542,6 +555,7 @@ function NewSession({ initial }: { initial?: string }) {
               ))}
             </select>
           </label>
+          <GitReadField inherit value={gitRead} onChange={setGitRead} />
           <label>
             {t("Network access", "网络权限")}
             <select

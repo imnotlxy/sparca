@@ -143,6 +143,7 @@ pub fn validate(env: &mut Value) -> Result<()> {
     if !env["id"].is_string() || !env["runner"].is_string() {
         return Err(Error::invalid("Missing environment or device"));
     }
+    git_read::validate(env)?;
     for field in ["script", "afterCheckout"] {
         if env.get(field).is_some_and(|v| !v.is_string()) {
             return Err(Error::invalid("Expected a shell script"));
@@ -234,7 +235,14 @@ pub fn pin(session: &Value, settings: &Value) -> Result<Value> {
     Ok(env)
 }
 
+pub struct Trial {
+    env: Value,
+    variables: Vec<Value>,
+    _relay: git_read::Relay,
+}
+
 pub struct Runtime<'a> {
+    pub git: &'a [(String, String)],
     pub app: &'a App,
     pub engine: &'a Engine,
     pub network: &'a Network,
@@ -274,6 +282,10 @@ impl Runtime<'_> {
         if script.trim().is_empty() {
             return Ok(String::new());
         }
+        let mut variables = self.variables.to_vec();
+        if setup {
+            variables.extend(runs::git_variables(self.git.to_vec()));
+        }
         let mut command = self.engine.command();
         command.args(["exec", "-i"]);
         if setup {
@@ -282,7 +294,7 @@ impl Runtime<'_> {
                 .args(self.network.args.iter().filter(|s| s.starts_with("--env=")));
         }
         command.args([name,"sh","-ec",r#"while [ "$#" -gt 0 ]; do IFS= read -r "$1"; export "$1"; shift; done; eval "$(cat)" 2>&1"#,"sparca"])
-            .args(self.variables.iter().map(|v|v["key"].as_str().unwrap()));
+            .args(variables.iter().map(|v|v["key"].as_str().unwrap()));
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -291,7 +303,7 @@ impl Runtime<'_> {
             .spawn()?;
         let mut input = child.stdin.take().unwrap();
         let send = async move {
-            for c in self.variables {
+            for c in &variables {
                 input
                     .write_all(format!("{}\n", c["value"].as_str().unwrap()).as_bytes())
                     .await?;
@@ -411,7 +423,7 @@ impl Runtime<'_> {
         let cache;
         let variables;
         let (image, log) = if draft {
-            ("docker.io/library/alpine:3.20".to_string(), String::new())
+            (repositories::GIT_IMAGE.to_string(), String::new())
         } else {
             let store = cache::Store::open(self.app, self.engine, env).await?;
             track(
@@ -438,13 +450,15 @@ impl Runtime<'_> {
         &self,
         name: &str,
         draft: &Value,
-        tested: &mut Option<Value>,
+        tested: &mut Option<Trial>,
         action: &str,
         args: &Value,
     ) -> anyhow::Result<Value> {
         let trial = format!("{name}-trial");
         match action {
-            "inspect_environment" => Ok(json!({"draft":draft,"tested":tested})),
+            "inspect_environment" => {
+                Ok(json!({"draft":draft,"tested":tested.as_ref().map(|t|&t.env)}))
+            }
             "test_environment" => {
                 let mut env = draft.clone();
                 env.as_object_mut().unwrap().remove("draft");
@@ -460,7 +474,17 @@ impl Runtime<'_> {
                     }
                 }
                 validate(&mut env).map_err(|e| anyhow::anyhow!(e.1))?;
+                let settings = self
+                    .app
+                    .db(|db| git_read::settings(db))
+                    .await
+                    .map_err(|e| anyhow::anyhow!(e.1))?;
+                git_read::check_trial(draft, &settings, &env["repositories"])
+                    .map_err(|e| anyhow::anyhow!(e.1))?;
                 *tested = None;
+                self.engine
+                    .run(&["rm", "-fv", "--ignore", &format!("{trial}-git")])
+                    .await?;
                 self.engine.run(&["rm", "-fv", "--ignore", &trial]).await?;
                 let log = self.create(&trial, &env).await?;
                 self.engine.run(&["start", &trial]).await?;
@@ -468,24 +492,38 @@ impl Runtime<'_> {
                 let paths =
                     repositories::trial(self.app, self.engine, &trial, &env["repositories"])
                         .await?;
-                let output = self
-                    .script(
-                        &trial,
-                        env["afterCheckout"].as_str().unwrap_or_default(),
-                        false,
-                        &env,
-                    )
-                    .await?;
-                *tested = Some(env);
+                let relay = git_read::Relay::start(self.app, self.engine, &trial, draft).await?;
+                let mut variables = self.variables.to_vec();
+                variables.extend(relay.variables(self.git, draft, &settings));
+                let output = Runtime {
+                    variables: &variables,
+                    ..*self
+                }
+                .script(
+                    &trial,
+                    env["afterCheckout"].as_str().unwrap_or_default(),
+                    false,
+                    &env,
+                )
+                .await?;
+                *tested = Some(Trial {
+                    env,
+                    variables,
+                    _relay: relay,
+                });
                 Ok(json!({"setup":log,"repositories":paths,"afterCheckout":output}))
             }
             "exec_environment" => {
-                let env = tested.as_ref().context("Test the environment first")?;
+                let tested = tested.as_ref().context("Test the environment first")?;
                 let command = args["command"].as_str().context("Expected command")?;
-                Ok(json!(self.script(&trial, command, false, env).await?))
+                let rt = Runtime {
+                    variables: &tested.variables,
+                    ..*self
+                };
+                Ok(json!(rt.script(&trial, command, false, &tested.env).await?))
             }
             "propose_environment" => {
-                let env = tested.as_ref().context("Test the environment first")?;
+                let env = &tested.as_ref().context("Test the environment first")?.env;
                 let mut proposal = env.clone();
                 let snapshot = format!("proposal-{}", Uuid::new_v4());
                 track(self.app, env, "proposal", snapshot.clone(), name).await?;

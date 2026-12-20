@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useModels, thinkingLevel } from "./models";
 import { ProviderConnection, useProviders } from "./providers";
 import { api } from "./api";
+import { GitReadField } from "./repositories";
 import { Clients } from "./clients";
 import {
   Monitor,
@@ -893,6 +894,7 @@ export function Settings() {
       idleMinutes,
       cacheRoot,
       gitIdentity,
+      gitRead,
     } = useApp(),
     t = useT(),
     sections = useSections();
@@ -935,6 +937,10 @@ export function Settings() {
                       "发送消息前需要配置",
                     )}
               </p>
+              <GitReadField
+                value={gitRead}
+                onChange={(value) => update({ gitRead: value })}
+              />
             </div>
           )}
           {section === "prompts" && <Instructions />}

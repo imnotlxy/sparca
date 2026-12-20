@@ -26,6 +26,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Form, GitIdentityForm, Logo, Menu } from "./common";
+import { GitReadSummary } from "./repositories";
 import { ReviewPanel, Diff } from "./review";
 import { Button } from "./ui/button";
 import {
@@ -157,6 +158,7 @@ function Review({ session, entry }: { session: Session; entry: Entry }) {
       <small>
         {proposal.runner} · {proposal.network} {proposal.hosts}
       </small>
+      <GitReadSummary value={proposal.gitRead} />
       {proposal.repositories?.map((r) => (
         <code key={r.directory}>
           {r.url} · {r.branch || "HEAD"} → /workspace/{r.directory}

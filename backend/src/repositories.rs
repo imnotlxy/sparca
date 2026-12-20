@@ -9,6 +9,9 @@ use std::{
 };
 use tokio::io::AsyncWriteExt;
 
+pub const GIT_IMAGE: &str =
+    "docker.io/alpine/git@sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1";
+
 #[derive(Deserialize)]
 struct Repo {
     url: String,
@@ -242,7 +245,6 @@ fn select_branch(mut refs: &[u8], requested: &str) -> anyhow::Result<Option<(Str
 
 fn git(engine: &Engine, container: &str) -> tokio::process::Command {
     let mut cmd = engine.command();
-    let image = "docker.io/alpine/git@sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1";
     cmd.args([
         "run",
         "--privileged",
@@ -256,7 +258,7 @@ fn git(engine: &Engine, container: &str) -> tokio::process::Command {
         "/workspace",
         "--entrypoint",
         "sh",
-        image,
+        GIT_IMAGE,
         "-ec",
     ]);
     cmd

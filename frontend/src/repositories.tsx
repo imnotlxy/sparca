@@ -2,7 +2,79 @@ import { useState, useEffect, useId } from "react";
 import { api } from "./api";
 import { BookMarked, Folder, GitBranch, Plus, X } from "lucide-react";
 import { Button } from "./ui/button";
-import { useT, useApp, type Repository } from "./store";
+import { useT, useApp, type Repository, type GitRead } from "./store";
+
+function useGitReadLabels() {
+  const t = useT();
+  return {
+    attached: t("Public and attached repositories", "公开仓库和已挂载的仓库"),
+    all: t(
+      "All repositories readable by connected accounts",
+      "已连接账号可读的全部仓库",
+    ),
+  };
+}
+
+export function GitReadSummary({ value }: { value?: GitRead }) {
+  const global = useApp((s) => s.gitRead);
+  const labels = useGitReadLabels();
+  const t = useT();
+  return (
+    <small>
+      Git · {labels[value ?? global]}
+      {value ? "" : t(" (default)", "（默认）")}
+    </small>
+  );
+}
+
+export function GitReadField({
+  value,
+  onChange,
+  inherit = false,
+}: {
+  value?: GitRead;
+  onChange: (value: GitRead | undefined) => void;
+  inherit?: boolean;
+}) {
+  const t = useT();
+  const global = useApp((s) => s.gitRead);
+  const labels = useGitReadLabels();
+  return (
+    <label>
+      {inherit
+        ? t("Git read access", "Git 读取权限")
+        : t("Default Git read access", "默认 Git 读取权限")}
+      <select
+        value={value ?? ""}
+        onChange={(e) =>
+          onChange((e.target.value || undefined) as GitRead | undefined)
+        }
+      >
+        {inherit && (
+          <option value="">
+            {t("Use default", "继承默认值")} · {labels[global]}
+          </option>
+        )}
+        {Object.entries(labels).map(([key, label]) => (
+          <option key={key} value={key}>
+            {label}
+          </option>
+        ))}
+      </select>
+      <small>
+        {(value ?? global) === "all"
+          ? t(
+              "Includes private repositories not attached to the session.",
+              "包括未挂载到会话的私有仓库。",
+            )
+          : t(
+              "Git credentials are used only for attached repositories.",
+              "仅为已挂载仓库使用 Git 凭据。",
+            )}
+      </small>
+    </label>
+  );
+}
 
 type Catalog = { endpoint: string; rows: { name: string; branch?: string }[] };
 function useCatalog(path?: string) {
