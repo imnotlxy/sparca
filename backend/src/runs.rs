@@ -263,6 +263,7 @@ async fn workspace(app: &App, id: Uuid) -> Result<(String, Value, Value, bool)> 
         ))? {
             let mut env: Value = env;
             env["draft"] = json!(draft);
+            environment::inherit_repositories(&mut env, &session);
             return Ok((name, env, settings, auto_name));
         }
         let env = environment::pin(&session, &settings)?;
@@ -306,6 +307,35 @@ pub fn git_variables(entries: Vec<(String, String)>) -> Vec<Value> {
         variables.push(json!({"key":format!("GIT_CONFIG_VALUE_{i}"),"value":value}));
     }
     variables
+}
+
+async fn resume_container(
+    app: &App,
+    engine: &Engine,
+    name: &str,
+    ready: &std::path::Path,
+) -> anyhow::Result<bool> {
+    if engine.exists("container", name).await? {
+        return Ok(true);
+    }
+    let retained = engine.exists("volume", name).await?;
+    if !retained {
+        forget_workspace(app, name).await?;
+    }
+    if ready.try_exists()? {
+        let home = app.home.join(name);
+        tokio::fs::write(home.join("rebuilt"), "").await?;
+        if !retained {
+            tokio::fs::remove_file(ready).await?;
+        }
+        if home.join("agents").try_exists()? {
+            let mut dirs = tokio::fs::read_dir(home.join("agents")).await?;
+            while let Some(dir) = dirs.next_entry().await? {
+                tokio::fs::write(dir.path().join("rebuilt"), "").await?;
+            }
+        }
+    }
+    Ok(false)
 }
 
 async fn execute(
@@ -377,29 +407,7 @@ async fn execute(
                 }).await.map_err(|e|anyhow::anyhow!(e.1))?;
             }
             let network = network::Network::start(engine, &name, &env, &headers).await?;
-            let exists = engine
-                .command()
-                .args(["container", "exists", &name])
-                .status()
-                .await?;
-            anyhow::ensure!(
-                exists.success() || exists.code() == Some(1),
-                "Cannot reach Podman"
-            );
-            if !exists.success() || !ready.try_exists()? {
-                if exists.success() {
-                    engine.run(&["rm", "-fv", &name]).await?;
-                }
-                if ready.try_exists()? {
-                    tokio::fs::rename(&ready, home.join("rebuilt")).await?;
-                    if home.join("agents").try_exists()? {
-                        let mut dirs = tokio::fs::read_dir(home.join("agents")).await?;
-                        while let Some(dir) = dirs.next_entry().await? {
-                            tokio::fs::write(dir.path().join("rebuilt"), "").await?;
-                        }
-                    }
-                }
-                forget_container(app, &name).await?;
+            if !resume_container(app, engine, &name, &ready).await? {
                 if env.get("cacheRoot").is_none() {
                     env["cacheRoot"] = if env["runner"] == "local" {
                         settings["cacheRoot"].clone()
@@ -457,7 +465,9 @@ async fn execute(
         let mut agent_variables = variables.clone();
         agent_variables.extend(live.git.as_ref().unwrap().variables(&git, &env, &settings));
         if starting {
-            live.repositories = repositories::attach(app, root, run, engine, &name).await?;
+            live.repositories =
+                repositories::attach(app, root, run, engine, &name, &env["repositories"], &ready)
+                    .await?;
             if !ready.try_exists()? {
                 if env["draft"] != true
                     && let Some(script) = env["afterCheckout"]
@@ -650,7 +660,7 @@ async fn mark(app: &App, name: &str, needs_stop: bool) -> anyhow::Result<()> {
     .map_err(|e| anyhow::anyhow!(e.1))
 }
 
-async fn forget_container(app: &App, name: &str) -> anyhow::Result<()> {
+async fn forget_workspace(app: &App, name: &str) -> anyhow::Result<()> {
     let name = name.to_owned();
     app.db(move |db| {
         let tx = db.transaction()?;
@@ -738,7 +748,7 @@ async fn recover_container(app: &App, name: &str, env: &Value) -> anyhow::Result
     network::stop(&engine, name, env, expired).await?;
     if expired {
         discard(app, &engine, env, name).await?;
-        forget_container(app, name).await?;
+        forget_workspace(app, name).await?;
     } else {
         stopped_cache(app, &engine, env, name).await?;
     }
@@ -776,6 +786,166 @@ pub async fn recover(app: App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn reopening_legacy_workspaces_uses_session_repositories_when_pinned_list_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        let id = Uuid::new_v4();
+        let repos = json!([{"url":"https://example.org/org/repo","branch":"release"}]);
+        let db = app.connect().unwrap();
+        db.execute(
+            "INSERT INTO sessions(id,data) VALUES(?,?)",
+            params![id.to_string(), json!({"repositories":repos})],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO workspaces(name,session,environment) VALUES('test',?,?)",
+            params![id.to_string(), json!({"repositories":[]})],
+        )
+        .unwrap();
+        let (_, env, _, _) = workspace(&app, id).await.unwrap();
+        assert_eq!(env["repositories"], repos);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Podman"]
+    async fn interrupted_setup_preserves_workspace_on_restart() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let app = App::open(dir.path())?;
+        let name = format!("sparca-{}", Uuid::new_v4());
+        let home = app.home.join(&name);
+        std::fs::create_dir(&home)?;
+        let env = json!({"runner":"local"});
+        let engine = Engine::connect(&app, &env).await?;
+        engine
+            .run(&[
+                "run",
+                "--network=none",
+                "--name",
+                &name,
+                "-v",
+                "/workspace",
+                "docker.io/library/alpine:3.20",
+                "sh",
+                "-c",
+                "echo local > /workspace/change",
+            ])
+            .await?;
+        let db = app.connect()?;
+        db.execute_batch(
+            "INSERT INTO sessions(id,data) VALUES('s','{}');
+            INSERT INTO runs VALUES('r','s','running');
+            PRAGMA user_version=15;",
+        )?;
+        db.execute(
+            "INSERT INTO workspaces(name,session,environment,idle_since)
+             VALUES(?,'s',?,unixepoch()-8*86400)",
+            params![name, env],
+        )?;
+        drop(db);
+        drop(app);
+        let app = App::open(dir.path())?;
+        let result = async {
+            reconcile(&app).await?;
+            let db = app.connect()?;
+            anyhow::ensure!(
+                db.prepare("SELECT 1 FROM runs WHERE status='interrupted'")?
+                    .exists([])?
+            );
+            anyhow::ensure!(
+                db.prepare("SELECT 1 FROM workspaces WHERE NOT needs_stop")?
+                    .exists([])?
+            );
+            anyhow::ensure!(resume_container(&app, &engine, &name, &home.join("ready")).await?);
+            assert_eq!(
+                engine
+                    .run(&[
+                        "run",
+                        "--rm",
+                        "--network=none",
+                        "--volumes-from",
+                        &name,
+                        "docker.io/library/alpine:3.20",
+                        "cat",
+                        "/workspace/change"
+                    ])
+                    .await?,
+                "local"
+            );
+            Ok(())
+        }
+        .await;
+        network::stop(&engine, &name, &env, true).await?;
+        result
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Podman"]
+    async fn rebuilding_container_preserves_workspace_until_expiry() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let app = App::open(dir.path())?;
+        let name = format!("sparca-{}", Uuid::new_v4());
+        let home = app.home.join(&name);
+        std::fs::create_dir(&home)?;
+        let ready = home.join("ready");
+        std::fs::write(&ready, "")?;
+        let env = json!({"runner":"local"});
+        let engine = Engine::connect(&app, &env).await?;
+        let db = app.connect()?;
+        db.execute("INSERT INTO sessions(id,data) VALUES('s','{}')", [])?;
+        db.execute(
+            "INSERT INTO workspaces(name,session,environment) VALUES(?,'s',?)",
+            params![name, env],
+        )?;
+        db.execute(
+            "INSERT INTO checkouts VALUES('s','url','main','/workspace/repo','sha')",
+            [],
+        )?;
+        let mount = environment::workspace_mount(&name);
+        let run = async |script: &str| {
+            engine
+                .run(&[
+                    "run",
+                    "--network=none",
+                    "--name",
+                    &name,
+                    "-v",
+                    &mount,
+                    "docker.io/library/alpine:3.20",
+                    "sh",
+                    "-ec",
+                    script,
+                ])
+                .await
+        };
+        let result = async {
+            run("mkdir /workspace/repo; echo local > /workspace/repo/change").await?;
+            engine.run(&["rm", "-fv", &name]).await?;
+            anyhow::ensure!(!resume_container(&app, &engine, &name, &ready).await?);
+            anyhow::ensure!(ready.exists() && home.join("rebuilt").exists());
+            anyhow::ensure!(db.prepare("SELECT 1 FROM checkouts")?.exists([])?);
+            anyhow::ensure!(run("cat /workspace/repo/change").await? == "local");
+            db.execute("UPDATE workspaces SET idle_since=unixepoch()-8*86400", [])?;
+            db.execute(
+                "UPDATE settings SET data=?",
+                [json!({"containerTtlDays":0})],
+            )?;
+            reconcile(&App::open(dir.path())?).await?;
+            anyhow::ensure!(engine.exists("container", &name).await?);
+            db.execute("UPDATE settings SET data='{}'", [])?;
+            reconcile(&App::open(dir.path())?).await?;
+            anyhow::ensure!(!engine.exists("container", &name).await?);
+            anyhow::ensure!(!engine.exists("volume", &name).await?);
+            anyhow::ensure!(!db.prepare("SELECT 1 FROM checkouts")?.exists([])?);
+            anyhow::ensure!(!resume_container(&app, &engine, &name, &ready).await?);
+            anyhow::ensure!(!ready.exists());
+            Ok(())
+        }
+        .await;
+        network::stop(&engine, &name, &env, true).await?;
+        result
+    }
 
     #[tokio::test]
     async fn resuming_cancels_idle_shutdown_and_retirement_waits_for_all_agents() {

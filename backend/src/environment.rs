@@ -198,6 +198,15 @@ pub fn device(env: &mut Value, settings: &Value) -> Result<()> {
     Ok(())
 }
 
+pub fn inherit_repositories(env: &mut Value, session: &Value) {
+    if env["repositories"].as_array().is_none_or(Vec::is_empty) {
+        env["repositories"] = session
+            .get("repositories")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+    }
+}
+
 pub fn pin(session: &Value, settings: &Value) -> Result<Value> {
     let mut env = if let Some(draft) = session.get("draft") {
         let mut env = draft.clone();
@@ -213,13 +222,7 @@ pub fn pin(session: &Value, settings: &Value) -> Result<Value> {
             .or_else(|| (session["env"] == "default").then(default_environment))
             .ok_or_else(|| Error::invalid("Environment missing"))?
     };
-    if let Some(legacy) = session
-        .get("repositories")
-        .filter(|r| r.as_array().is_some_and(|a| !a.is_empty()))
-        && env["repositories"].as_array().is_none_or(Vec::is_empty)
-    {
-        env["repositories"] = legacy.clone();
-    }
+    inherit_repositories(&mut env, session);
     validate(&mut env)?;
     for repo in env["repositories"].as_array_mut().unwrap() {
         if let Some(branch) = session["branches"]
@@ -239,6 +242,14 @@ pub struct Trial {
     env: Value,
     variables: Vec<Value>,
     _relay: git_read::Relay,
+}
+
+pub fn workspace_mount(name: &str) -> String {
+    if name.ends_with("-trial") {
+        "/workspace".to_owned()
+    } else {
+        format!("{name}:/workspace")
+    }
 }
 
 pub struct Runtime<'a> {
@@ -356,16 +367,9 @@ impl Runtime<'_> {
             name.trim_end_matches("-trial"),
         )
         .await?;
-        let status = self
-            .engine
-            .command()
-            .args(["image", "exists", &image])
-            .status()
-            .await?;
-        if status.success() {
+        if self.engine.exists("image", &image).await? {
             return Ok((image, "Reused setup image".into()));
         }
-        ensure!(status.code() == Some(1), "Cannot inspect setup image");
         let build = format!("{name}-build");
         let network = self
             .network
@@ -406,13 +410,14 @@ impl Runtime<'_> {
 
     pub async fn create(&self, name: &str, env: &Value) -> anyhow::Result<String> {
         let draft = env["draft"] == true;
+        let workspace = workspace_mount(name);
         let mut args = vec![
             "create",
             "--name",
             name,
             "--privileged",
             "--volume",
-            "/workspace",
+            &workspace,
             "--mount",
             "type=volume,destination=/opt/sparca,ro=true",
             "--workdir",

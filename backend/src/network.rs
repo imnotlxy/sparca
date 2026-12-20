@@ -190,6 +190,9 @@ pub async fn stop(engine: &Engine, name: &str, env: &Value, delete: bool) -> any
     }
     if delete {
         engine.run(&["rm", "--ignore", "-fv", name]).await?;
+        if engine.exists("volume", name).await? {
+            engine.run(&["volume", "rm", name]).await?;
+        }
     } else {
         engine.run(&["stop", "--ignore", name]).await?;
     }
@@ -207,15 +210,8 @@ pub async fn stop(engine: &Engine, name: &str, env: &Value, delete: bool) -> any
         }
         if delete {
             let net = format!("{name}-net");
-            let exists = engine
-                .command()
-                .args(["network", "exists", &net])
-                .status()
-                .await?;
-            if exists.success() {
+            if engine.exists("network", &net).await? {
                 engine.run(&["network", "rm", &net]).await?;
-            } else {
-                ensure!(exists.code() == Some(1), "Cannot inspect workspace network")
             }
         }
     }
