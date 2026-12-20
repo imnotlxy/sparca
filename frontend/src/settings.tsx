@@ -871,7 +871,7 @@ function Instructions() {
         AGENTS.md
         <textarea
           className="font-mono"
-          rows={6}
+          rows={14}
           value={text}
           onChange={(e) => set(e.target.value)}
         />
