@@ -148,6 +148,24 @@ pub async fn list(
             if cursor.after.is_none() {
                 events.reverse()
             }
+            for run in events.chunk_by_mut(|a, b| a["run"] == b["run"]) {
+                if !run.iter().any(|e| e["type"] == "delta") {
+                    continue;
+                }
+                let model = if run[0]["type"] == "user" {
+                    run[0]["model"].clone()
+                } else {
+                    db.query_row(
+                        "SELECT data->'model' FROM events WHERE run=? ORDER BY seq LIMIT 1",
+                        [run[0]["run"].as_str().unwrap()],
+                        |r| r.get::<_, Option<Value>>(0),
+                    )?
+                    .unwrap_or_default()
+                };
+                for event in run.iter_mut().filter(|e| e["type"] == "delta") {
+                    event["model"] = model.clone();
+                }
+            }
             Ok(events)
         })
         .await

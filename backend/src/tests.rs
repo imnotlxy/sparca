@@ -1004,7 +1004,7 @@ async fn replay_is_ordered_idempotent_and_stops_at_terminal_event() {
         200,
     )
     .await;
-    let prompt = json!({"type":"user","text":"hello"});
+    let prompt = json!({"type":"user","text":"hello","model":"gateway/claude-sonnet"});
     assert!(app.start(id, run, prompt.clone()).await.unwrap());
     assert!(!app.start(id, run, prompt.clone()).await.unwrap());
     assert_eq!(
@@ -1022,6 +1022,7 @@ async fn replay_is_ordered_idempotent_and_stops_at_terminal_event() {
     );
     write.unwrap();
     assert_eq!(next[0]["text"], "Hi");
+    assert_eq!(next[0]["model"], "gateway/claude-sonnet");
     app.finish(run, "cancelled", None).await.unwrap();
     assert!(
         app.append(run, json!({"type":"delta","text":"late"}))
@@ -1038,6 +1039,17 @@ async fn replay_is_ordered_idempotent_and_stops_at_terminal_event() {
     .await;
     assert_eq!(replay.as_array().unwrap().len(), 2);
     assert_eq!(replay[1]["status"], "cancelled");
+    let second = Uuid::new_v4();
+    app.start(id, second, json!({"type":"user","model":"gateway/gpt-5"}))
+        .await
+        .unwrap();
+    app.append(second, json!({"type":"delta","text":"Hello"}))
+        .await
+        .unwrap();
+    app.finish(second, "done", None).await.unwrap();
+    let both = request(&http, "GET", &events, Value::Null, 200).await;
+    assert_eq!(both[1]["model"], "gateway/claude-sonnet");
+    assert_eq!(both[4]["model"], "gateway/gpt-5");
     assert_eq!(
         request(
             &http,

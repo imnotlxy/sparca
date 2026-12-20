@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { flush, useT, type Service, type Model } from "./store";
 
@@ -24,10 +24,13 @@ export function useModels() {
       });
     return () => abort.abort();
   }, []);
-  const models =
-    providers?.flatMap(
-      (p) => p.models?.map((m) => ({ ...m, provider: p.name })) ?? [],
-    ) ?? [];
+  const { models, byId } = useMemo(() => {
+    const models =
+      providers?.flatMap(
+        (p) => p.models?.map((m) => ({ ...m, provider: p.name })) ?? [],
+      ) ?? [];
+    return { models, byId: new Map(models.map((m) => [m.id, m])) };
+  }, [providers]);
   const depths: Record<string, string> = {
     off: t("Off", "关闭"),
     minimal: t("Minimal", "极低"),
@@ -37,5 +40,5 @@ export function useModels() {
     xhigh: t("Extra high", "极高"),
     max: t("Max", "最高"),
   };
-  return { models, depths, loading: !providers && !error, error };
+  return { models, byId, depths, loading: !providers && !error, error };
 }
