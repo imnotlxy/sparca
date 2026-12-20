@@ -10,13 +10,7 @@ fn store(db: &Connection, c: &mut Value) -> anyhow::Result<()> {
     );
     let mut host = c["host"].as_str().unwrap_or_default().to_owned();
     match c["kind"].as_str() {
-        Some("mcp") => {
-            let url = reqwest::Url::parse(&host)?;
-            ensure!(
-                url.scheme() == "https" && url.username().is_empty() && url.password().is_none(),
-                "MCP credentials require HTTPS"
-            )
-        }
+        Some("mcp") => ensure!(valid_mcp_url(&host), "{INVALID_MCP_URL}"),
         Some("header") => {
             host.make_ascii_lowercase();
             ensure!(
@@ -100,8 +94,13 @@ pub fn prune(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+const INVALID_MCP_URL: &str = "Expected an HTTP(S) MCP URL without embedded credentials";
+
 pub fn mcp_endpoint(service: &Value) -> bool {
-    let endpoint = service["endpoint"].as_str().unwrap_or_default();
+    service["endpoint"].as_str().is_some_and(valid_mcp_url)
+}
+
+fn valid_mcp_url(endpoint: &str) -> bool {
     (endpoint.starts_with("https://") || endpoint.starts_with("http://"))
         && reqwest::Url::parse(endpoint)
             .is_ok_and(|url| url.username().is_empty() && url.password().is_none())
@@ -122,9 +121,7 @@ pub fn mcp(db: &Connection, settings: &Value) -> Result<Vec<Value>> {
             continue;
         }
         if !mcp_endpoint(s) {
-            return Err(Error::invalid(
-                "Expected an HTTP(S) MCP URL without embedded credentials",
-            ));
+            return Err(Error::invalid(INVALID_MCP_URL));
         }
         let mut service = s.clone();
         if let Some(id) = s["tokenRef"].as_str() {

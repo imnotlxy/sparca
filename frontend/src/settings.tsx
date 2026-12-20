@@ -432,8 +432,16 @@ function ServiceForm({ item }: { item: Service }) {
               "命令在工作区内执行，HTTP 遵循会话网络策略。下次运行时在时间线显示连接诊断。",
             )}
           </small>
-          {address.startsWith("https://") && (
+          {/^https?:\/\//.test(address) && (
             <>
+              {address.startsWith("http://") && (
+                <p role="alert" className="text-amber-700 dark:text-amber-400">
+                  {t(
+                    "HTTP sends tokens and API keys in plain text. Only use HTTP on localhost or a trusted private network. Use HTTPS elsewhere.",
+                    "HTTP 会明文传输令牌和 API 密钥，可能被窃取。请仅在本机或可信内网使用 HTTP，其他情况下请使用 HTTPS。",
+                  )}
+                </p>
+              )}
               <label>
                 {t("Authentication", "认证方式")}
                 <select
