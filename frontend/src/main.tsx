@@ -386,6 +386,16 @@ function App() {
     document.documentElement.lang = zh ? "zh-CN" : "en";
     document.documentElement.style.setProperty("--brand", color);
     document.documentElement.dataset.theme = theme;
+    const dark = matchMedia("(prefers-color-scheme: dark)");
+    const themeColor = document.querySelector<HTMLMetaElement>(
+      'meta[name="theme-color"]',
+    )!;
+    function syncThemeColor() {
+      themeColor.content = getComputedStyle(document.body).backgroundColor;
+    }
+    syncThemeColor();
+    dark.addEventListener("change", syncThemeColor);
+    return () => dark.removeEventListener("change", syncThemeColor);
   }, [theme, color, zh]);
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
@@ -542,3 +552,6 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
+
+if (import.meta.env.PROD && "serviceWorker" in navigator)
+  navigator.serviceWorker.register("/sw.js");

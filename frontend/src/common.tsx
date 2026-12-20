@@ -54,7 +54,7 @@ export function Form({
     <Dialog open onOpenChange={close}>
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[92dvh] overflow-auto rounded-2xl"
+        className="overflow-auto rounded-2xl"
       >
         <DialogTitle>{title}</DialogTitle>
         <form onSubmit={submit} className="stack">
@@ -174,7 +174,10 @@ export function Menu({
           )}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-[70vh] overflow-auto">
+      <DropdownMenuContent
+        align="end"
+        collisionBoundary={document.getElementById("root")}
+      >
         {items.map(([text, act], i) => (
           <DropdownMenuItem key={i} onSelect={act}>
             {text}
