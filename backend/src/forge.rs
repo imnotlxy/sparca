@@ -16,6 +16,14 @@ pub struct Forge {
     token: String,
 }
 
+pub fn token(db: &Connection, id: &str, endpoint: &str, login: &str) -> Result<String> {
+    Ok(db.query_row(
+        "SELECT token FROM forges WHERE id=? AND endpoint=? AND login=?",
+        params![id, endpoint, login],
+        |r| r.get(0),
+    )?)
+}
+
 impl Forge {
     pub fn git(&self, request: reqwest::RequestBuilder, login: &str) -> reqwest::RequestBuilder {
         request.basic_auth(login, Some(&self.token))
@@ -52,11 +60,7 @@ impl Forge {
     }
 
     pub fn load(db: &Connection, id: &str, endpoint: &str, login: &str) -> Result<Self> {
-        let token = db.query_row(
-            "SELECT token FROM forges WHERE id=? AND endpoint=? AND login=?",
-            params![id, endpoint, login],
-            |r| r.get(0),
-        )?;
+        let token = token(db, id, endpoint, login)?;
         Self::new(
             id,
             Credentials {
@@ -189,15 +193,14 @@ pub async fn list(
     Ok(Json(json!({"login":login,"endpoint":endpoint,"rows":rows})))
 }
 
+pub fn valid_segment(s: &str) -> bool {
+    !matches!(s, "" | "." | "..")
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
 pub fn validate_repo(repo: &str) -> Result<()> {
-    if repo.split('/').count() != 2
-        || repo.split('/').any(|s| {
-            matches!(s, "" | "." | "..")
-                || !s
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        })
-    {
+    if repo.split('/').count() != 2 || !repo.split('/').all(valid_segment) {
         return Err(Error::invalid("Invalid repository name"));
     }
     Ok(())

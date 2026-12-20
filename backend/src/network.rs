@@ -177,6 +177,8 @@ pub async fn stop(engine: &Engine, name: &str, env: &Value, delete: bool) -> any
             "rm",
             "-fv",
             "--ignore",
+            &format!("{name}-git"),
+            &format!("{name}-trial-git"),
             &format!("{name}-build"),
             &format!("{name}-trial-build"),
         ])

@@ -8,6 +8,8 @@ publish = false
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 rusqlite = { version = "0.41", features = ["bundled", "serde_json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -17,7 +19,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 sha2 = "0.10"
 
 tempfile = "3"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "stream"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

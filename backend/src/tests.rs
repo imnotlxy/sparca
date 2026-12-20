@@ -18,8 +18,9 @@ fn git_identity_is_required_and_sets_author_and_committer() {
         assert!(runs::git_config(&identity).is_err());
     }
     let dir = tempdir().unwrap();
-    let config =
-        runs::git_config(&json!({"name":"李 O'Neil","email":"dev+git@example.org"})).unwrap();
+    let config = runs::git_variables(
+        runs::git_config(&json!({"name":"李 O'Neil","email":"dev+git@example.org"})).unwrap(),
+    );
     for role in ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"] {
         let output = std::process::Command::new("git")
             .current_dir(dir.path())
@@ -224,6 +225,7 @@ async fn environment_trial_and_cache_lifecycle() {
         engine: &engine,
         network: &net,
         variables: &credentials,
+        git: &[],
         redact: &credentials,
     };
     let mut tested = None;

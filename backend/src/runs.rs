@@ -17,6 +17,7 @@ pub struct Container {
     lock: Option<std::fs::File>,
     engine: Option<Engine>,
     network: Option<network::Network>,
+    git: Option<git_read::Relay>,
     repositories: Vec<String>,
     worker: Option<harness::Harness>,
     workspace: Option<(String, Value)>,
@@ -276,7 +277,7 @@ async fn workspace(app: &App, id: Uuid) -> Result<(String, Value, Value, bool)> 
     .await
 }
 
-pub fn git_config(identity: &Value) -> Result<[Value; 5]> {
+pub fn git_config(identity: &Value) -> Result<Vec<(String, String)>> {
     let field = |key: &str| {
         identity[key]
             .as_str()
@@ -292,13 +293,19 @@ pub fn git_config(identity: &Value) -> Result<[Value; 5]> {
                 })
         })
         .ok_or_else(|| Error::invalid("A valid Git email is required"))?;
-    Ok([
-        json!({"key":"GIT_CONFIG_COUNT","value":"2"}),
-        json!({"key":"GIT_CONFIG_KEY_0","value":"user.name"}),
-        json!({"key":"GIT_CONFIG_VALUE_0","value":name}),
-        json!({"key":"GIT_CONFIG_KEY_1","value":"user.email"}),
-        json!({"key":"GIT_CONFIG_VALUE_1","value":email}),
+    Ok(vec![
+        ("user.name".into(), name.into()),
+        ("user.email".into(), email.into()),
     ])
+}
+
+pub fn git_variables(entries: Vec<(String, String)>) -> Vec<Value> {
+    let mut variables = vec![json!({"key":"GIT_CONFIG_COUNT","value":entries.len().to_string()})];
+    for (i, (key, value)) in entries.into_iter().enumerate() {
+        variables.push(json!({"key":format!("GIT_CONFIG_KEY_{i}"),"value":key}));
+        variables.push(json!({"key":format!("GIT_CONFIG_VALUE_{i}"),"value":value}));
+    }
+    variables
 }
 
 async fn execute(
@@ -330,9 +337,8 @@ async fn execute(
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
     let redact = credentials.clone();
-    let (headers, mut variables): (Vec<_>, Vec<_>) =
+    let (headers, variables): (Vec<_>, Vec<_>) =
         credentials.into_iter().partition(|c| c["kind"] == "header");
-    variables.extend(git);
     let shared = OwnedMutexGuard::mutex(&container).clone();
     if container.users == 0 && env["replaceBootstrap"] == true {
         container.stop(app).await?;
@@ -360,7 +366,8 @@ async fn execute(
         } else {
             "ready"
         });
-        if live.network.is_none() {
+        let starting = live.network.is_none();
+        if starting {
             if env["replaceBootstrap"] == true {
                 network::stop(engine, &name, &env, true).await?;
                 let key = name.clone();
@@ -422,6 +429,7 @@ async fn execute(
                     engine,
                     network: &network,
                     variables: &variables,
+                    git: &git,
                     redact: &redact,
                 };
                 if env["draft"] != true {
@@ -443,7 +451,12 @@ async fn execute(
             }
             engine.run(&["start", &name]).await?;
             network.install(engine, &name).await?;
+            live.git = Some(git_read::Relay::start(app, engine, &name, &env).await?);
             live.network = Some(network);
+        }
+        let mut agent_variables = variables.clone();
+        agent_variables.extend(live.git.as_ref().unwrap().variables(&git, &env, &settings));
+        if starting {
             live.repositories = repositories::attach(app, root, run, engine, &name).await?;
             if !ready.try_exists()? {
                 if env["draft"] != true
@@ -455,7 +468,8 @@ async fn execute(
                         app,
                         engine,
                         network: live.network.as_ref().unwrap(),
-                        variables: &variables,
+                        variables: &agent_variables,
+                        git: &git,
                         redact: &redact,
                     };
                     app.append(run,json!({"type":"tool","id":"after","name":"after_checkout","title":"After checkout"})).await.map_err(|e|anyhow::anyhow!(e.1))?;
@@ -470,7 +484,7 @@ async fn execute(
                 tokio::fs::write(&ready, "").await?;
             }
         }
-        prompt["variables"] = json!(variables);
+        prompt["variables"] = Value::Array(agent_variables);
         prompt["redact"] = Value::Array(
             redact
                 .iter()
@@ -479,6 +493,11 @@ async fn execute(
                 .collect(),
         );
         prompt["mcp"] = json!(mcp);
+        prompt["gitRead"] = json!(if git_read::all(&env, &settings) {
+            "all repositories readable by connected accounts"
+        } else {
+            "public and attached repositories"
+        });
         prompt["forges"] = json!(
             settings["services"]
                 .as_array()
@@ -530,6 +549,7 @@ async fn execute(
                     engine: live.engine.as_ref().unwrap(),
                     network: live.network.as_ref().unwrap(),
                     variables: &variables,
+                    git: &git,
                     redact: &redact,
                 };
                 let action = event["action"].as_str().unwrap_or_default();

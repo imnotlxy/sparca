@@ -7,6 +7,7 @@ mod environment;
 mod events;
 mod files;
 mod forge;
+mod git_read;
 mod harness;
 mod network;
 mod providers;
@@ -265,7 +266,7 @@ async fn promote(
 }
 
 fn default_environment() -> Value {
-    json!({"id":"default","name":"Alpine","runner":"local","image":"docker.io/library/alpine:3.20",
+    json!({"id":"default","name":"Alpine","runner":"local","image":repositories::GIT_IMAGE,
         "network":"restricted","hosts":"","script":"","credentials":[]})
 }
 
@@ -309,6 +310,7 @@ async fn settings(State(app): State<App>, Json(mut data): Json<Value>) -> Result
             environment::validate(env)?;
         }
     }
+    git_read::validate(&data)?;
     review::validate(&data)?;
     for skill in data["services"]
         .as_array()
