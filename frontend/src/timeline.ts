@@ -7,6 +7,7 @@ export type Entry = {
   files?: { id: string; name: string }[];
   seq: number;
   run: string;
+  model?: string;
   type:
     "user" | "delta" | "tool" | "result" | "finish" | "usage" | "session_name";
   text: string;

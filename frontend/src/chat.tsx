@@ -41,6 +41,7 @@ import {
   type Session,
 } from "./store";
 import { useModels, thinkingLevel } from "./models";
+import { modelIcon } from "./model-icon";
 import { api, fetchApi } from "./api";
 import { useTimeline, type Entry } from "./timeline";
 import { expanded, type Group } from "./activity";
@@ -344,7 +345,30 @@ const Tool = memo(function Tool({ entry: e }: { entry: Entry }) {
   );
 });
 
-const Bubble = memo(function Bubble({ entry: e }: { entry: Entry }) {
+function ModelHeader({ id, name }: { id: string; name?: string }) {
+  const icon = modelIcon(id, name);
+  return (
+    <div className="row mb-3">
+      {icon ? (
+        <span
+          className="size-[22px] shrink-0 bg-current"
+          style={{ mask: `url("${icon}") center / contain no-repeat` }}
+        />
+      ) : (
+        <Bot />
+      )}
+      <b>{name ?? id.slice(id.indexOf("/") + 1)}</b>
+    </div>
+  );
+}
+
+const Bubble = memo(function Bubble({
+  entry: e,
+  modelName,
+}: {
+  entry: Entry;
+  modelName?: string;
+}) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   if (e.sender || (e.agentId && e.summary)) return <AgentCard entry={e} />;
@@ -374,12 +398,7 @@ const Bubble = memo(function Bubble({ entry: e }: { entry: Entry }) {
   return (
     <div className="entry">
       <div className={user ? "user bubble" : "assistant bubble"}>
-        {!user && (
-          <div className="row mb-3">
-            <Logo size={22} />
-            <b>Sparca</b>
-          </div>
-        )}
+        {!user && e.model && <ModelHeader id={e.model} name={modelName} />}
         <div className="markdown">
           <MessageBody text={e.text} />
           {e.files?.map((file) => (
@@ -408,12 +427,14 @@ const Bubble = memo(function Bubble({ entry: e }: { entry: Entry }) {
 
 type Timeline = ReturnType<typeof useTimeline>;
 function Composer({
+  catalog,
   session,
   running,
   metrics,
   setup,
   onSend,
 }: {
+  catalog: ReturnType<typeof useModels>;
   session: Session;
   running?: string;
   metrics: Timeline["metrics"];
@@ -421,7 +442,7 @@ function Composer({
   onSend: () => void;
 }) {
   const t = useT();
-  const { models, depths, loading, error: modelError } = useModels();
+  const { models, byId, depths, loading, error: modelError } = catalog;
   const [error, setError] = useState("");
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ file: File; id: string }[]>([]);
@@ -429,8 +450,8 @@ function Composer({
   const [sending, setSending] = useState(false);
   const request = useRef<string | undefined>(undefined);
   const model =
-    models.find((m) => m.id === session.model) ||
-    models.find((m) => m.id === "openai/gpt-6.2-sol") ||
+    (session.model && byId.get(session.model)) ||
+    byId.get("openai/gpt-6.2-sol") ||
     models[0];
   const level =
     model &&
@@ -675,6 +696,7 @@ export default function Chat({
       session.draft,
   );
   const t = useT();
+  const catalog = useModels();
   const list = useRef<VirtuosoHandle>(null);
   const bottom = useRef(true);
   const {
@@ -730,7 +752,10 @@ export default function Chat({
               entry.type === "group" ? (
                 <ActivityGroup group={entry} running={running} />
               ) : (
-                <Bubble entry={entry} />
+                <Bubble
+                  entry={entry}
+                  modelName={entry.model && catalog.byId.get(entry.model)?.name}
+                />
               )
             }
           />
@@ -774,6 +799,7 @@ export default function Chat({
           </Button>
         ) : (
           <Composer
+            catalog={catalog}
             session={session}
             running={running}
             metrics={metrics}
