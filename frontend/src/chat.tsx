@@ -236,37 +236,33 @@ function AgentCard({ entry: e }: { entry: Entry }) {
         ? t("Delegated to", "委派给")
         : t("Sent to", "发送给");
   return (
-    <div className="entry">
-      <div className="agent-card">
-        <div className="flex">
+    <div className="agent-card">
+      <div className="flex">
+        <button
+          className="row grow text-left"
+          disabled={!message}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {message && <ChevronRight className={open ? "rotate-90" : ""} />}
+          {e.name === "agent_send" ? <Send /> : <Bot />}
+          <small>{label}</small>
+          <b className="truncate">{agent?.name ?? e.sender?.name ?? e.title}</b>
+        </button>
+        {agent && (
           <button
-            className="row grow text-left"
-            disabled={!message}
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
+            title={t("Open conversation", "打开对话")}
+            onClick={() => go("chat", agent.id)}
           >
-            {message && <ChevronRight className={open ? "rotate-90" : ""} />}
-            {e.name === "agent_send" ? <Send /> : <Bot />}
-            <small>{label}</small>
-            <b className="truncate">
-              {agent?.name ?? e.sender?.name ?? e.title}
-            </b>
+            <ArrowUpRight />
           </button>
-          {agent && (
-            <button
-              title={t("Open conversation", "打开对话")}
-              onClick={() => go("chat", agent.id)}
-            >
-              <ArrowUpRight />
-            </button>
-          )}
-        </div>
-        {open && (
-          <div className="markdown">
-            <MessageBody text={message} />
-          </div>
         )}
       </div>
+      {open && (
+        <div className="markdown">
+          <MessageBody text={message} />
+        </div>
+      )}
     </div>
   );
 }
@@ -289,28 +285,24 @@ function ActivityGroup({ group, running }: { group: Group; running?: string }) {
     .filter(Boolean)
     .join(" · ");
   return (
-    <div className="entry py-1">
-      <div className="changes my-0">
-        <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-          <summary className="row muted">
-            <ChevronRight />
-            <span className="truncate">{summary}</span>
-            {pending && (
-              <>
-                <LoaderCircle className="animate-spin" />
-                <span className="truncate">
-                  {pending.title || pending.name}
-                </span>
-              </>
-            )}
-          </summary>
-          {open &&
-            group.entries.map((entry) => (
-              <Tool key={entry.seq} entry={entry} />
-            ))}
-        </details>
-      </div>
-    </div>
+    <details
+      className="activity"
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary className="row muted">
+        <ChevronRight />
+        <span className="truncate">{summary}</span>
+        {pending && (
+          <>
+            <LoaderCircle className="animate-spin" />
+            <span className="truncate">{pending.title || pending.name}</span>
+          </>
+        )}
+      </summary>
+      {open &&
+        group.entries.map((entry) => <Tool key={entry.seq} entry={entry} />)}
+    </details>
   );
 }
 
@@ -319,7 +311,7 @@ const Tool = memo(function Tool({ entry: e }: { entry: Entry }) {
   const detail = useApp((s) => s.detail);
   const failed = e.error || e.code;
   return (
-    <details open={expanded(e, detail)}>
+    <details className="activity" open={expanded(e, detail)}>
       <summary className="row">
         <ChevronRight />
         {e.name === "workspace_shell" ? <Terminal /> : <FileCode2 />}
@@ -348,7 +340,7 @@ const Tool = memo(function Tool({ entry: e }: { entry: Entry }) {
 function ModelHeader({ id, name }: { id: string; name?: string }) {
   const icon = modelIcon(id, name);
   return (
-    <div className="row mb-3">
+    <div className="row mb-2">
       {icon ? (
         <span
           className="size-[22px] shrink-0 bg-current"
@@ -362,19 +354,13 @@ function ModelHeader({ id, name }: { id: string; name?: string }) {
   );
 }
 
-const Bubble = memo(function Bubble({
-  entry: e,
-  modelName,
-}: {
-  entry: Entry;
-  modelName?: string;
-}) {
+const Bubble = memo(function Bubble({ entry: e }: { entry: Entry }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   if (e.sender || (e.agentId && e.summary)) return <AgentCard entry={e} />;
   if (e.type === "finish")
     return (
-      <div className="entry muted">
+      <div className="muted">
         {e.error ||
           (e.status === "cancelled"
             ? t("Stopped", "已停止")
@@ -383,44 +369,39 @@ const Bubble = memo(function Bubble({
     );
   if (e.type === "tool" || e.type === "result") {
     return (
-      <div className="entry py-1">
-        <div className="changes my-0">
-          <Tool entry={e} />
-        </div>
+      <>
+        <Tool entry={e} />
         {e.proposal && <Proposal entry={e} />}
         {e.files?.map((file) => (
           <Attachment key={file.id} file={file} />
         ))}
-      </div>
+      </>
     );
   }
   const user = e.type === "user";
   return (
-    <div className="entry">
-      <div className={user ? "user bubble" : "assistant bubble"}>
-        {!user && e.model && <ModelHeader id={e.model} name={modelName} />}
-        <div className="markdown">
-          <MessageBody text={e.text} />
-          {e.files?.map((file) => (
-            <Attachment key={file.id} file={file} />
-          ))}
-        </div>
-        {!user && (
-          <Button
-            className="mt-2"
-            variant="ghost"
-            size="icon-sm"
-            title={t("Copy", "复制")}
-            onClick={async () => {
-              await navigator.clipboard.writeText(e.text);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }}
-          >
-            {copied ? <Check /> : <Copy />}
-          </Button>
-        )}
+    <div className={user ? "user bubble" : "bubble"}>
+      <div className="markdown">
+        <MessageBody text={e.text} />
+        {e.files?.map((file) => (
+          <Attachment key={file.id} file={file} />
+        ))}
       </div>
+      {e.text && (
+        <Button
+          className="muted"
+          variant="ghost"
+          size="icon-sm"
+          title={t("Copy", "复制")}
+          onClick={async () => {
+            await navigator.clipboard.writeText(e.text);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          }}
+        >
+          {copied ? <Check /> : <Copy />}
+        </Button>
+      )}
     </div>
   );
 });
@@ -770,16 +751,25 @@ export default function Chat({
             rangeChanged={({ startIndex }) => setVisibleStart(startIndex)}
             atBottomStateChange={(v) => (bottom.current = v)}
             followOutput="auto"
-            itemContent={(_, entry) =>
-              entry.type === "group" ? (
-                <ActivityGroup group={entry} running={running} />
-              ) : (
-                <Bubble
-                  entry={entry}
-                  modelName={entry.model && catalog.byId.get(entry.model)?.name}
-                />
-              )
-            }
+            itemContent={(_, entry) => (
+              <div
+                className={
+                  entry.header || entry.type === "user" ? "entry turn" : "entry"
+                }
+              >
+                {entry.header && (
+                  <ModelHeader
+                    id={entry.header}
+                    name={catalog.byId.get(entry.header)?.name}
+                  />
+                )}
+                {entry.type === "group" ? (
+                  <ActivityGroup group={entry} running={running} />
+                ) : (
+                  <Bubble entry={entry} />
+                )}
+              </div>
+            )}
           />
         ) : (
           <div className="blank">

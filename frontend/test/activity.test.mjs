@@ -40,6 +40,46 @@ test("activity stays in order across messages, run boundaries and pending calls"
   assert.deepEqual(shape(entries, "quiet"), [6]);
 });
 
+test("the first visible response in each run carries its only model header", () => {
+  const entries = [
+    { type: "user", run: "a", model: "one", seq: 1 },
+    { ...calls[0], seq: 2 },
+    { type: "delta", run: "a", model: "one", seq: 3 },
+    { ...calls[2], seq: 4 },
+    { type: "delta", run: "a", model: "one", seq: 5 },
+    { type: "user", run: "b", model: "two", seq: 6 },
+    { ...calls[3], run: "b", type: "tool", seq: 7 },
+  ];
+  const headers = (events, detail) =>
+    displayRows(events, detail).flatMap((row) =>
+      row.header ? [[row.seq, row.header]] : [],
+    );
+  for (const detail of ["compact", "everything"])
+    assert.deepEqual(headers(entries, detail), [
+      [2, "one"],
+      [7, "two"],
+    ]);
+  assert.deepEqual(headers(entries, "quiet"), [
+    [3, "one"],
+    [7, "two"],
+  ]);
+  assert.deepEqual(headers(entries.slice(1), "compact"), [
+    [2, "one"],
+    [7, "two"],
+  ]);
+  assert.deepEqual(headers(entries.slice(0, 1), "compact"), []);
+  assert.deepEqual(
+    headers(
+      entries.map((e) => ({ ...e, run: "a" })),
+      "compact",
+    ),
+    [
+      [2, "one"],
+      [7, "two"],
+    ],
+  );
+});
+
 test("the summary distinguishes edits and commands and tracks unfinished work", () => {
   const pending = { ...calls[2], type: "tool" };
   const [group] = displayRows(

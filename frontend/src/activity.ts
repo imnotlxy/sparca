@@ -40,7 +40,7 @@ export function expanded(e: Entry, detail: Detail) {
 }
 
 export function displayRows(entries: Entry[], detail: Detail) {
-  const rows: (Entry | Group)[] = [];
+  const rows: ((Entry | Group) & { header?: string })[] = [];
   for (const e of entries) {
     if (
       (e.type !== "tool" && e.type !== "result") ||
@@ -75,6 +75,19 @@ export function displayRows(entries: Entry[], detail: Detail) {
     group.entries.push(e);
     group.counts[kind]++;
     if (e.type === "tool") group.pending = e;
+  }
+  for (let i = 0; i < rows.length;) {
+    const run = rows[i].run;
+    let model: string | undefined;
+    let first: number | undefined;
+    do {
+      const row = rows[i];
+      if (row.type !== "group") model ??= row.model;
+      if (row.type !== "user") first ??= i;
+      i++;
+    } while (i < rows.length && rows[i].run === run && rows[i].type !== "user");
+    if (model && first !== undefined)
+      rows[first] = { ...rows[first], header: model };
   }
   return rows;
 }
