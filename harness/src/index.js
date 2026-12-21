@@ -19,6 +19,7 @@ import {
   agentTools,
   promptTools,
   containerExec,
+  closeContainers,
   tools,
   hostExec,
   mountInstructions,
@@ -378,6 +379,7 @@ try {
   send({ type: "error", text: error.message });
   process.exitCode = 1;
 } finally {
+  closeContainers();
   lines?.close();
   process.stdin.pause();
 }
