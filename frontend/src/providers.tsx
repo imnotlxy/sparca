@@ -53,7 +53,7 @@ function Login({
       } else setStep(next);
     };
     ws.onclose = () =>
-      setStep({ type: "error", message: t("Connection closed", "连接已断开") });
+      setStep({ type: "error", message: t("providers.connectionClosed") });
     return () => {
       ws.onclose = null;
       ws.close();
@@ -64,7 +64,7 @@ function Login({
     <Form
       title={item.name}
       action={
-        step?.type === "error" ? t("Close", "关闭") : t("Continue", "继续")
+        step?.type === "error" ? t("common.close") : t("providers.continue")
       }
       onSave={(data) => {
         if (step?.type === "error") return close();
@@ -81,7 +81,7 @@ function Login({
             rel="noreferrer"
             href={info.url || info.verificationUri}
           >
-            {t("Open sign-in page", "打开登录页")}
+            {t("providers.openSignInPage")}
           </a>
           {info.instructions}
           {info.userCode && <code>{info.userCode}</code>}
@@ -108,9 +108,7 @@ function Login({
           )}
         </label>
       ) : (
-        <p role="status">
-          {step?.message || t("Waiting for Pi…", "正在等待 Pi…")}
-        </p>
+        <p role="status">{step?.message || t("providers.waitingForPi")}</p>
       )}
     </Form>
   );
@@ -126,18 +124,16 @@ export function ProviderConnection({
   const t = useT();
   const start = (action: string) =>
     show(<Login item={item} action={action} refresh={refresh} />);
-  if (item.ambient) return <small>{t("Configured by Pi", "由 Pi 配置")}</small>;
+  if (item.ambient) return <small>{t("providers.configuredByPi")}</small>;
   return (
     <>
-      {item.expired && (
-        <small>{t("Reauthorization required", "需要重新授权")}</small>
-      )}
+      {item.expired && <small>{t("providers.reauthorizationRequired")}</small>}
       {item.auth ? (
         <Button variant="outline" size="sm" onClick={() => start("logout")}>
           <LogOut />
           {item.auth === "OAuth"
-            ? t("Sign out", "登出")
-            : t("Remove API key", "移除 API key")}
+            ? t("providers.signOut")
+            : t("providers.removeApiKey")}
         </Button>
       ) : (
         <>
@@ -153,7 +149,7 @@ export function ProviderConnection({
           )}
           {item.oauth && (
             <Button size="sm" onClick={() => start("oauth")}>
-              {t("Sign in", "登录")}
+              {t("providers.signIn")}
             </Button>
           )}
         </>

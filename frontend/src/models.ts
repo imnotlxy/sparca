@@ -32,13 +32,13 @@ export function useModels() {
     return { models, byId: new Map(models.map((m) => [m.id, m])) };
   }, [providers]);
   const depths: Record<string, string> = {
-    off: t("Off", "关闭"),
-    minimal: t("Minimal", "极低"),
-    low: t("Low", "低"),
-    medium: t("Medium", "中"),
-    high: t("High", "高"),
-    xhigh: t("Extra high", "极高"),
-    max: t("Max", "最高"),
+    off: t("models.off"),
+    minimal: t("models.minimal"),
+    low: t("models.low"),
+    medium: t("models.medium"),
+    high: t("models.high"),
+    xhigh: t("models.extraHigh"),
+    max: t("models.max"),
   };
   return { models, byId, depths, loading: !providers && !error, error };
 }
