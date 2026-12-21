@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { basename, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
 import { once } from "node:events";
 import { pipeline } from "node:stream/promises";
@@ -598,8 +598,12 @@ export function tools(exec, transfer, trial) {
           throw error;
         }
         return {
-          text: `Attached ${path}`,
-          details: { files: [{ id, name: basename(path) }] },
+          text: `Attached ${path}. Use [link text](attachment:${id}) to link it or ![description](attachment:${id}) to preview an image or video. Unreferenced files appear below your reply. Do not use sandbox: URLs.`,
+          details: {
+            files: [
+              { id, name: basename(path), size: (await stat(output)).size },
+            ],
+          },
         };
       },
     ),

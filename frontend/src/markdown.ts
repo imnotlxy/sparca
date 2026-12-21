@@ -1,11 +1,39 @@
-import type { Root } from "mdast";
+import type { Nodes, Root } from "mdast";
 import gfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 const parser = unified().use(remarkParse).use(gfm);
 
-type Message = {
+export function attachmentId(url: string) {
+  return url.startsWith("attachment:")
+    ? url.slice("attachment:".length)
+    : undefined;
+}
+
+export function attachmentReferences(message: Message) {
+  const ids = new Set<string>();
+  const definitions = new Map<string, string>();
+  const references = new Set<string>();
+  function collect(node: Nodes) {
+    if (node.type === "link" || node.type === "image") {
+      const id = attachmentId(node.url);
+      if (id) ids.add(id);
+    } else if (node.type === "definition" && !definitions.has(node.identifier))
+      definitions.set(node.identifier, node.url);
+    else if (node.type === "linkReference" || node.type === "imageReference")
+      references.add(node.identifier);
+    if ("children" in node) node.children.forEach(collect);
+  }
+  message.parts.forEach(collect);
+  for (const key of references) {
+    const id = attachmentId(definitions.get(key) ?? "");
+    if (id) ids.add(id);
+  }
+  return ids;
+}
+
+export type Message = {
   text: string;
   offset: number;
   parts: Root[];

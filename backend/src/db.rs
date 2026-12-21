@@ -60,7 +60,7 @@ pub fn initialize(home: &Path) -> anyhow::Result<Connection> {
     db.execute_batch("PRAGMA journal_mode=WAL;")?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    anyhow::ensure!(version <= 17, "Unsupported database version: {version}");
+    anyhow::ensure!(version <= 18, "Unsupported database version: {version}");
     if version < 1 {
         tx.execute_batch(
             "CREATE TABLE sessions(id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -189,6 +189,13 @@ pub fn initialize(home: &Path) -> anyhow::Result<Connection> {
     if version < 17 {
         tx.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS message_ids ON events(data->>'messageId') WHERE data->>'messageId' IS NOT NULL;
             PRAGMA user_version=17;")?;
+    }
+    if version < 18 {
+        tx.execute_batch(
+            "CREATE INDEX IF NOT EXISTS turn_files ON events(run,seq)
+            WHERE data->>'type'='user' OR data->'files' IS NOT NULL;
+            PRAGMA user_version=18;",
+        )?;
     }
     tx.commit()?;
     Ok(db)

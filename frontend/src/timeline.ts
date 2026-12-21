@@ -1,31 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
-import { flush, useApp, type Environment } from "./store";
-import { displayRows } from "./activity";
+import { flush, useApp } from "./store";
+import { append, displayRows, type Entry } from "./activity";
 
-export type Entry = {
-  files?: { id: string; name: string }[];
-  seq: number;
-  run: string;
-  model?: string;
-  type:
-    "user" | "delta" | "tool" | "result" | "finish" | "usage" | "session_name";
-  text: string;
-  name?: string;
-  id?: string;
-  title?: string;
-  status?: string;
-  error?: string | boolean;
-  diff?: string;
-  code?: number;
-  proposal?: string | Environment;
-  resultSeq?: number;
-  review?: boolean;
-  agentId?: string;
-  summary?: string;
-  sender?: { id: string; name: string };
-  outcome?: { taskId: string; status: string };
-};
 type Metrics = {
   cost: number | null;
   context: number | null;
@@ -39,28 +16,6 @@ type History = {
 };
 const empty: History = { entries: [], rows: [], start: 1_000_000 };
 
-function append(rows: Entry[], batch: Entry[]) {
-  const next = rows.slice();
-  for (const e of batch) {
-    if (e.type === "usage" || e.type === "session_name" || e.status === "done")
-      continue;
-    const last = next.at(-1);
-    if (e.type === "delta" && last?.type === "delta" && last.run === e.run) {
-      next[next.length - 1] = { ...last, text: last.text + e.text };
-    } else if (e.type === "result" && e.resultSeq === undefined) {
-      const i = next.findLastIndex((x) => x.id === e.id && x.run === e.run);
-      if (i >= 0)
-        next[i] = {
-          ...next[i],
-          ...e,
-          seq: next[i].seq,
-          resultSeq: e.seq,
-        };
-      else next.push(e);
-    } else next.push(e);
-  }
-  return next;
-}
 export function useTimeline(id: string) {
   const detail = useApp((s) => s.detail);
   const [visibleStart, setVisibleStart] = useState<number>();

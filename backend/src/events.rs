@@ -146,7 +146,22 @@ pub async fn list(
                 )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             if cursor.after.is_none() {
-                events.reverse()
+                events.reverse();
+                if let Some(first) = events.first_mut() && first["type"] != "user" {
+                    let files: Value = db.query_row(
+                        "SELECT json_group_array(json(f.value) ORDER BY e.seq,f.key)
+                         FROM events e, json_each(e.data,'$.files') f
+                         WHERE e.run=?1 AND e.seq<?2 AND e.data->'files' IS NOT NULL
+                         AND e.data->>'type'='result' AND e.seq>(
+                            SELECT max(seq) FROM events WHERE run=?1 AND seq<?2 AND data->>'type'='user'
+                         )",
+                        params![first["run"].as_str(), first["seq"].as_i64()],
+                        |r| r.get(0),
+                    )?;
+                    if files.as_array().is_some_and(|files| !files.is_empty()) {
+                        first["priorFiles"] = files;
+                    }
+                }
             }
             for run in events.chunk_by_mut(|a, b| a["run"] == b["run"]) {
                 if !run.iter().any(|e| e["type"] == "delta") {

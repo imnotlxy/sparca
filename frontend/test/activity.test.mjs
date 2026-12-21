@@ -103,13 +103,12 @@ test("failed tools and nonzero commands stay in their preset groups", () => {
   assert.deepEqual(shape(entries, "quiet"), [1, 2, [3]]);
 });
 
-test("failures, files and decisions remain accessible even with activity hidden", () => {
+test("failures and decisions remain accessible even with activity hidden", () => {
   const entries = [
     { ...calls[0], error: true },
-    { ...calls[1], files: [{ id: "file" }] },
     { ...calls[2], code: 1 },
     { ...calls[3], proposal: "draft" },
     { type: "finish", status: "cancelled", seq: 5 },
   ];
-  assert.deepEqual(shape(entries, "quiet"), [0, 1, 2, 3, 5]);
+  assert.deepEqual(shape(entries, "quiet"), [0, 2, 3, 5]);
 });
