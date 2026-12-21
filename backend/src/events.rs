@@ -22,10 +22,10 @@ impl App {
                     [&id],
                     |r| r.get(0),
                 )?;
-                if prompt["steering"] == true
+                if (prompt["steering"] == true || prompt["mode"].is_string())
                     && tx.execute(
-                        "DELETE FROM steering WHERE id=? AND session=?",
-                        params![run, id],
+                        "DELETE FROM steering WHERE id=? AND session=? AND (prompt->>'mode' IS NULL OR prompt=?)",
+                        params![run, id, prompt],
                     )? == 0
                 {
                     return Ok(false);

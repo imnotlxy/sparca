@@ -39,6 +39,7 @@ export function forgeTools(call, exec) {
     comment_issue: ["number", "body"],
     comment_pr: ["number", "body"],
     push: ["path", "branch"],
+    push_and_create_pr: ["path", "branch", "base", "title", "body"],
     attach_issue: ["number"],
     attach_pr: ["number"],
   };
@@ -47,9 +48,11 @@ export function forgeTools(call, exec) {
     const description =
       name === "push"
         ? "Push current HEAD without force"
-        : name.startsWith("attach")
-          ? "Read and attach to session sidebar"
-          : name.replaceAll("_", " ");
+        : name === "push_and_create_pr"
+          ? "Push current HEAD without force to branch and open a PR from branch to base in one approval request. Prefer this when both are needed."
+          : name.startsWith("attach")
+            ? "Read and attach to session sidebar"
+            : name.replaceAll("_", " ");
     return {
       name: createMcpToolName("Sparca", name),
       label: `Sparca: ${name}`,

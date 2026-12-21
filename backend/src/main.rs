@@ -9,7 +9,9 @@ mod files;
 mod forge;
 mod git_read;
 mod harness;
+mod layers;
 mod network;
+mod prompts;
 mod providers;
 mod repositories;
 mod review;
@@ -120,6 +122,10 @@ fn router(app: App) -> Router {
         )
         .route("/insights", get(usage::insights))
         .route("/sessions/{id}/usage", get(usage::metrics))
+        .route(
+            "/sessions/{id}/pending/{message}",
+            axum::routing::patch(runs::edit).delete(runs::withdraw),
+        )
         .route(
             "/sessions/{id}/runs/{run}",
             put(runs::start).delete(runs::cancel),
@@ -295,7 +301,6 @@ async fn settings(State(app): State<App>, Json(mut data): Json<Value>) -> Result
     {
         return Err(Error::invalid("Expected nonnegative idle minutes"));
     }
-    let mut skills = std::collections::HashSet::from(["environment-authoring"]);
     let mut ids = std::collections::HashSet::new();
     for env in data
         .get_mut("envs")
@@ -306,31 +311,14 @@ async fn settings(State(app): State<App>, Json(mut data): Json<Value>) -> Result
         if !ids.insert(env["id"].clone()) {
             return Err(Error::invalid("Duplicate environment"));
         }
-        if env.get("image").is_some() {
+        if env.get("image").is_some() || env["id"] == "host" {
             environment::validate(env)?;
         }
     }
     git_read::validate(&data)?;
     review::validate(&data)?;
-    for skill in data["services"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|s| s["kind"] == "skill")
-    {
-        let name = skill["name"].as_str().unwrap_or_default();
-        if name.is_empty()
-            || name.len() > 255
-            || name.contains(['/', '\\', '\0'])
-            || matches!(name, "." | "..")
-            || !skills.insert(name)
-            || !skill["endpoint"].is_string()
-        {
-            return Err(Error::invalid(
-                "Expected a unique skill directory name and SKILL.md",
-            ));
-        }
-    }
+    prompts::validate(&data)?;
+    layers::validate(&data)?;
     let rev = revision(&data)?;
     data["revision"] = json!(rev + 1);
     app.db(move |db| {
@@ -372,7 +360,9 @@ async fn save_session(
     {
         return Err(Error::invalid("Invalid session metadata"));
     }
-    if let Some(draft) = data.get_mut("draft") {
+    if data["env"] == "host" {
+        environment::validate_host(&data)?;
+    } else if let Some(draft) = data.get_mut("draft") {
         environment::validate(draft)?;
     }
     if let Some(branches) = data.get("branches")

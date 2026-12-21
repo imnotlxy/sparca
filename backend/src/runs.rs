@@ -161,8 +161,16 @@ pub fn harness() -> Command {
     cmd
 }
 
+#[derive(Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Steer,
+    Queue,
+}
+
 #[derive(Deserialize)]
 pub struct Prompt {
+    mode: Option<Mode>,
     text: String,
     model: String,
     level: String,
@@ -179,9 +187,110 @@ pub async fn start(
         return Err(Error::invalid("Empty prompt"));
     }
     files::validate(&app, id, &input.files).await?;
-    let prompt = json!({"type":"user","text":input.text,"model":input.model,"level":input.level,"files":input.files});
-    launch(&app, id, run, prompt).await?;
+    let mut prompt = json!({"type":"user","text":input.text,"model":input.model,"level":input.level,"files":input.files});
+    if let Some(mode) = input.mode {
+        prompt["mode"] = json!(mode);
+        prompt["messageId"] = json!(run);
+        app.db(move |db| {
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let key = run.to_string();
+            if tx.prepare("SELECT 1 FROM events WHERE data->>'messageId'=?1
+                UNION ALL SELECT 1 FROM steering WHERE id=?1
+                UNION ALL SELECT 1 FROM runs WHERE id=?1")?.exists([&key])? {
+                return Ok(());
+            }
+            if tx.execute("INSERT INTO steering SELECT ?1,s.id,?3 FROM sessions s JOIN sessions root ON s.root=root.id
+                WHERE s.id=?2 AND NOT coalesce(root.data->>'archived',0)",params![key,id.to_string(),prompt])? == 0 {
+                return Err(Error::conflict());
+            }
+            tx.commit()?;
+            Ok(())
+        }).await?;
+        app.activity.send_replace(Uuid::new_v4());
+        app.dispatch.notify_one();
+    } else {
+        launch(&app, id, run, prompt).await?;
+    }
     Ok(Json(json!({"run":run})))
+}
+
+#[derive(Deserialize)]
+pub struct Edit {
+    text: String,
+}
+
+pub async fn edit(
+    State(app): State<App>,
+    Path(key): Path<(Uuid, Uuid)>,
+    Json(edit): Json<Edit>,
+) -> Result<Json<Value>> {
+    change_pending(&app, key, Some(edit.text)).await
+}
+
+pub async fn withdraw(
+    State(app): State<App>,
+    Path(key): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>> {
+    change_pending(&app, key, None).await
+}
+
+async fn change_pending(
+    app: &App,
+    (id, message): (Uuid, Uuid),
+    text: Option<String>,
+) -> Result<Json<Value>> {
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let key = message.to_string();
+        let id = id.to_string();
+        let mut prompt: Value = rusqlite::OptionalExtension::optional(tx.query_row(
+            "SELECT prompt FROM steering WHERE id=? AND session=? AND prompt->>'mode' IS NOT NULL",
+            params![key, id],
+            |r| r.get(0),
+        ))?
+        .ok_or_else(Error::conflict)?;
+        if let Some(text) = text {
+            if text.trim().is_empty() && prompt["files"].as_array().unwrap().is_empty() {
+                return Err(Error::invalid("Empty prompt"));
+            }
+            prompt["text"] = json!(text);
+            tx.execute(
+                "UPDATE steering SET prompt=? WHERE id=?",
+                params![prompt, key],
+            )?;
+        } else {
+            tx.execute("DELETE FROM steering WHERE id=?", [key])?;
+        }
+        tx.commit()?;
+        Ok(())
+    })
+    .await?;
+    app.activity.send_replace(Uuid::new_v4());
+    app.dispatch.notify_one();
+    Ok(Json(json!({})))
+}
+
+pub async fn take_steer(app: &App, id: Uuid, run: Uuid) -> Result<Value> {
+    let prompt = app.db(move |db|{
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let id=id.to_string();
+        let run=run.to_string();
+        let Some(mut prompt):Option<Value> = rusqlite::OptionalExtension::optional(tx.query_row(
+            "DELETE FROM steering WHERE rowid=(SELECT rowid FROM steering WHERE session=? AND prompt->>'mode'='steer' ORDER BY rowid LIMIT 1) RETURNING prompt",
+            [&id],|r|r.get(0)))? else {return Ok(Value::Null)};
+        let active:Value = tx.query_row("SELECT data FROM events JOIN runs ON runs.id=events.run
+            WHERE run=? AND runs.session=? AND status='running' ORDER BY seq LIMIT 1",params![run,id],|r|r.get(0))?;
+        prompt["model"]=active["model"].clone();
+        prompt["level"]=active["level"].clone();
+        tx.execute("INSERT INTO events(session,run,data) VALUES(?,?,?)",params![id,run,prompt])?;
+        tx.commit()?;
+        Ok(prompt)
+    }).await?;
+    if !prompt.is_null() {
+        app.changes.send_replace(run);
+        app.activity.send_replace(Uuid::new_v4());
+    }
+    Ok(prompt)
 }
 
 pub async fn steer(app: App) {
@@ -194,12 +303,28 @@ pub async fn steer(app: App) {
 }
 
 async fn dispatch(app: &App) -> Result<()> {
-    let queued=app.db(|db|{
-        Ok(db.prepare("SELECT q.session,q.id,q.prompt FROM steering q JOIN sessions s ON q.session=s.id JOIN sessions owner ON owner.id=s.root
-        WHERE NOT coalesce(owner.data->>'archived',0) AND NOT EXISTS(SELECT 1 FROM runs WHERE session=s.id AND status='running')
-        AND q.rowid=(SELECT min(rowid) FROM steering WHERE session=s.id)")?
-        .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Value>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?)
-    }).await?;
+    let queued = app
+        .db(|db| {
+            Ok(db
+                .prepare(
+                    "WITH waiting AS (SELECT DISTINCT session FROM steering)
+        SELECT q.session,q.id,q.prompt FROM waiting w JOIN sessions s ON w.session=s.id
+        JOIN sessions owner ON owner.id=s.root
+        JOIN steering q ON q.rowid=(SELECT rowid FROM steering WHERE session=w.session
+            ORDER BY coalesce(prompt->>'mode'='steer',0) DESC,rowid LIMIT 1)
+        WHERE NOT coalesce(owner.data->>'archived',0)
+        AND NOT EXISTS(SELECT 1 FROM runs WHERE session=w.session AND status='running')",
+                )?
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Value>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await?;
     for (session, id, prompt) in queued {
         if let Err(e) = launch(
             app,
@@ -254,6 +379,7 @@ async fn workspace(app: &App, id: Uuid) -> Result<(String, Value, Value, bool)> 
             tx.query_row("SELECT data FROM sessions WHERE id=?", [&id], |r| r.get(0))?;
         let settings: Value =
             tx.query_row("SELECT data FROM settings WHERE id=1", [], |r| r.get(0))?;
+        let settings = layers::resolve(settings, session["env"].as_str().unwrap_or_default());
         let draft = session.get("draft").is_some();
         let auto_name = session["autoName"] == true;
         if let Some((name, env)) = rusqlite::OptionalExtension::optional(tx.query_row(
@@ -262,15 +388,19 @@ async fn workspace(app: &App, id: Uuid) -> Result<(String, Value, Value, bool)> 
             |r| Ok((r.get(0)?, r.get(1)?)),
         ))? {
             let mut env: Value = env;
-            env["draft"] = json!(draft);
-            environment::inherit_repositories(&mut env, &session);
+            if env["id"] == "host" {
+                environment::validate_host(&session)?;
+            } else {
+                env["draft"] = json!(draft);
+                environment::inherit_repositories(&mut env, &session);
+            }
             return Ok((name, env, settings, auto_name));
         }
         let env = environment::pin(&session, &settings)?;
         let name = format!("sparca-{}", Uuid::new_v4());
         tx.execute(
-            "INSERT INTO workspaces(name,session,environment) VALUES(?,?,?)",
-            params![name, id, env],
+            "INSERT INTO workspaces(name,session,environment,needs_stop) VALUES(?,?,?,?)",
+            params![name, id, env, env["id"] != "host"],
         )?;
         tx.commit()?;
         Ok((name, env, settings, auto_name))
@@ -350,7 +480,11 @@ async fn execute(
     let (name, mut env, settings, auto_name) = workspace(app, root)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
-    let git = git_config(&settings["gitIdentity"]).map_err(|e| anyhow::anyhow!(e.1))?;
+    let git = if env["id"] == "host" {
+        vec![]
+    } else {
+        git_config(&settings["gitIdentity"]).map_err(|e| anyhow::anyhow!(e.1))?
+    };
     let home = app.home.join(&name);
     let agent_dir = if root == id {
         home.clone()
@@ -374,14 +508,18 @@ async fn execute(
         container.stop(app).await?;
     }
     if container.lock.is_none() {
-        container.engine = Some(Engine::connect(app, &env).await?);
+        if env["id"] != "host" {
+            container.engine = Some(Engine::connect(app, &env).await?);
+        }
         let lock = std::fs::File::open(&home)?;
         let lock = tokio::task::spawn_blocking(move || {
             lock.lock()?;
             Ok::<_, std::io::Error>(lock)
         })
         .await??;
-        mark(app, &name, true).await?;
+        if container.engine.is_some() {
+            mark(app, &name, true).await?;
+        }
         container.lock = Some(lock);
     }
     container.idle.take();
@@ -390,109 +528,122 @@ async fn execute(
     let mut turn = None;
     let task = async {
         let live = &mut **guard.as_mut().unwrap();
-        let engine = live.engine.as_ref().unwrap();
-        let ready = home.join(if env["draft"] == true {
-            "draft-ready"
-        } else {
-            "ready"
-        });
-        let starting = live.network.is_none();
-        if starting {
-            if env["replaceBootstrap"] == true {
-                network::stop(engine, &name, &env, true).await?;
-                let key = name.clone();
-                app.db(move|db|{
+        let mut agent_variables = variables.clone();
+        if let Some(engine) = &live.engine {
+            let ready = home.join(if env["draft"] == true {
+                "draft-ready"
+            } else {
+                "ready"
+            });
+            let starting = live.network.is_none();
+            if starting {
+                if env["replaceBootstrap"] == true {
+                    network::stop(engine, &name, &env, true).await?;
+                    let key = name.clone();
+                    app.db(move|db|{
                     db.execute("UPDATE workspaces SET environment=json_remove(environment,'$.replaceBootstrap') WHERE name=?",[key])?;
                     Ok(())
                 }).await.map_err(|e|anyhow::anyhow!(e.1))?;
-            }
-            let network = network::Network::start(engine, &name, &env, &headers).await?;
-            if !resume_container(app, engine, &name, &ready).await? {
-                if env.get("cacheRoot").is_none() {
-                    env["cacheRoot"] = if env["runner"] == "local" {
-                        settings["cacheRoot"].clone()
-                    } else {
-                        settings["services"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .find(|s| s["device"] == env["device"])
-                            .map(|s| s["cacheRoot"].clone())
-                            .unwrap_or_default()
-                    };
-                    let key = name.clone();
-                    let pinned = env.clone();
-                    app.db(move |db| {
-                        db.execute(
-                            "UPDATE workspaces SET environment=? WHERE name=?",
-                            params![pinned, key],
-                        )?;
-                        Ok(())
-                    })
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e.1))?;
                 }
-                let rt = environment::Runtime {
-                    app,
-                    engine,
-                    network: &network,
-                    variables: &variables,
-                    git: &git,
-                    redact: &redact,
-                };
-                if env["draft"] != true {
-                    app.append(
-                        run,
-                        json!({"type":"tool","name":"setup","id":"setup","title":"Setup"}),
-                    )
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e.1))?;
-                }
-                let result = rt.create(&name, &env).await;
-                if env["draft"] != true {
-                    phase_result(app, run, "setup", result).await?;
-                } else {
-                    result?;
-                }
-            } else {
-                engine.run(&["stop", &name]).await?;
-            }
-            engine.run(&["start", &name]).await?;
-            network.install(engine, &name).await?;
-            live.git = Some(git_read::Relay::start(app, engine, &name, &env).await?);
-            live.network = Some(network);
-        }
-        let mut agent_variables = variables.clone();
-        agent_variables.extend(live.git.as_ref().unwrap().variables(&git, &env, &settings));
-        if starting {
-            live.repositories =
-                repositories::attach(app, root, run, engine, &name, &env["repositories"], &ready)
-                    .await?;
-            if !ready.try_exists()? {
-                if env["draft"] != true
-                    && let Some(script) = env["afterCheckout"]
-                        .as_str()
-                        .filter(|s| !s.trim().is_empty())
-                {
+                let network = network::Network::start(engine, &name, &env, &headers).await?;
+                if !resume_container(app, engine, &name, &ready).await? {
+                    if env.get("cacheRoot").is_none() {
+                        env["cacheRoot"] = if env["runner"] == "local" {
+                            settings["cacheRoot"].clone()
+                        } else {
+                            settings["services"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .find(|s| s["device"] == env["device"])
+                                .map(|s| s["cacheRoot"].clone())
+                                .unwrap_or_default()
+                        };
+                        let key = name.clone();
+                        let pinned = env.clone();
+                        app.db(move |db| {
+                            db.execute(
+                                "UPDATE workspaces SET environment=? WHERE name=?",
+                                params![pinned, key],
+                            )?;
+                            Ok(())
+                        })
+                        .await
+                        .map_err(|e| anyhow::anyhow!(e.1))?;
+                    }
                     let rt = environment::Runtime {
                         app,
                         engine,
-                        network: live.network.as_ref().unwrap(),
-                        variables: &agent_variables,
+                        network: &network,
+                        variables: &variables,
                         git: &git,
                         redact: &redact,
                     };
-                    app.append(run,json!({"type":"tool","id":"after","name":"after_checkout","title":"After checkout"})).await.map_err(|e|anyhow::anyhow!(e.1))?;
-                    phase_result(
-                        app,
-                        run,
-                        "after",
-                        rt.script(&name, script, false, &env).await,
-                    )
-                    .await?;
+                    if env["draft"] != true {
+                        app.append(
+                            run,
+                            json!({"type":"tool","name":"setup","id":"setup","title":"Setup"}),
+                        )
+                        .await
+                        .map_err(|e| anyhow::anyhow!(e.1))?;
+                    }
+                    let result = rt.create(&name, &env).await;
+                    if env["draft"] != true {
+                        phase_result(app, run, "setup", result).await?;
+                    } else {
+                        result?;
+                    }
+                } else {
+                    engine.run(&["stop", &name]).await?;
                 }
-                tokio::fs::write(&ready, "").await?;
+                engine.run(&["start", &name]).await?;
+                network.install(engine, &name).await?;
+                live.git = Some(git_read::Relay::start(app, engine, &name, &env).await?);
+                live.network = Some(network);
             }
+            agent_variables.extend(live.git.as_ref().unwrap().variables(&git, &env, &settings));
+            if starting {
+                live.repositories = repositories::attach(
+                    app,
+                    root,
+                    run,
+                    engine,
+                    &name,
+                    &env["repositories"],
+                    &ready,
+                )
+                .await?;
+                if !ready.try_exists()? {
+                    if env["draft"] != true
+                        && let Some(script) = env["afterCheckout"]
+                            .as_str()
+                            .filter(|s| !s.trim().is_empty())
+                    {
+                        let rt = environment::Runtime {
+                            app,
+                            engine,
+                            network: live.network.as_ref().unwrap(),
+                            variables: &agent_variables,
+                            git: &git,
+                            redact: &redact,
+                        };
+                        app.append(run,json!({"type":"tool","id":"after","name":"after_checkout","title":"After checkout"})).await.map_err(|e|anyhow::anyhow!(e.1))?;
+                        phase_result(
+                            app,
+                            run,
+                            "after",
+                            rt.script(&name, script, false, &env).await,
+                        )
+                        .await?;
+                    }
+                    tokio::fs::write(&ready, "").await?;
+                }
+            }
+            prompt["container"] = json!(name);
+        } else {
+            let cwd = home.join("workspace");
+            tokio::fs::create_dir_all(&cwd).await?;
+            prompt["hostWorkspace"] = json!(cwd);
         }
         prompt["variables"] = Value::Array(agent_variables);
         prompt["redact"] = Value::Array(
@@ -521,7 +672,6 @@ async fn execute(
         prompt["home"] = json!(agent_dir);
         prompt["agentId"] = json!(id);
         prompt["transfer"] = json!(files::directory(app, id));
-        prompt["container"] = json!(name);
         prompt["instructions"] = settings["instructions"].clone();
         prompt["skills"] = Value::Array(
             settings["services"]
@@ -544,7 +694,9 @@ async fn execute(
         let mut tested = None;
         if live.worker.as_ref().is_none_or(|worker| !worker.alive()) {
             let mut cmd = harness();
-            engine.configure(&mut cmd);
+            if let Some(engine) = &live.engine {
+                engine.configure(&mut cmd);
+            }
             live.worker = Some(harness::Harness::start(cmd)?);
         }
         let active = turn.insert(live.worker.as_ref().unwrap().prompt(run, prompt)?);
@@ -573,11 +725,20 @@ async fn execute(
                 active.respond(response)?;
                 continue;
             }
-            if event["type"] == "forge" || event["type"] == "agent" {
+            if event["type"] == "steer" {
+                let data = take_steer(app, id, run)
+                    .await
+                    .map_err(|e| anyhow::anyhow!(e.1))?;
+                active.respond(json!({"id":event["id"],"data":data}))?;
+                continue;
+            }
+            if matches!(event["type"].as_str(), Some("forge" | "agent" | "prompt")) {
                 let action = event["action"].as_str().unwrap_or_default();
                 let args = event["args"].clone();
                 let result = if event["type"] == "agent" {
                     agents::call(app, id, run, action, args).await
+                } else if event["type"] == "prompt" {
+                    prompts::call(app, id, run, action, args).await
                 } else {
                     review::call(app, id, run, action, args).await
                 };
@@ -604,7 +765,9 @@ async fn execute(
         Some(live) => live,
         None => shared.clone().lock_owned().await,
     };
-    live.workspace = Some((name, env));
+    if live.engine.is_some() {
+        live.workspace = Some((name, env));
+    }
     live.users -= 1;
     if live.users == 0 {
         if live.retire || live.worker.is_none() || *app.idle_minutes.borrow() == 0 {
@@ -682,7 +845,7 @@ async fn resources(app: &App, deleted: bool) -> anyhow::Result<Vec<(String, Valu
             "SELECT name,environment FROM workspaces WHERE session IS NULL"
         } else {
             "SELECT name,environment FROM workspaces WHERE session IS NOT NULL AND needs_stop
-             UNION SELECT name,environment FROM expired_workspaces"
+             UNION SELECT name,environment FROM expired_workspaces WHERE environment->>'id' IS NOT 'host'"
         };
         Ok(db
             .prepare(sql)?
@@ -697,6 +860,9 @@ pub async fn cleanup(app: &App) -> anyhow::Result<()> {
     let _guard = app.cleanup.lock().await;
     for (name, env) in resources(app, true).await? {
         let result = async {
+            if env["id"] == "host" {
+                return Ok(());
+            }
             let engine = Engine::connect(app, &env).await?;
             network::stop(&engine, &name, &env, true).await?;
             discard(app, &engine, &env, &name).await

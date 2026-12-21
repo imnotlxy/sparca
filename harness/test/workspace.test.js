@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { containerExec, tools } from "../src/tools.js";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { containerExec, hostExec, tools } from "../src/tools.js";
 import { projectContext, workspaceSkills } from "../src/context.js";
 
 test("explicit-only skills are available by command without advertising the body", () => {
@@ -27,6 +30,35 @@ test("explicit-only skills are available by command without advertising the body
   assert.match(
     skills.expand("/skill:inspect here"),
     /secret instructions[\s\S]*here/,
+  );
+});
+
+test("host tools share a session directory and can maintain files outside it", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "sparca-host-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const cwd = await mkdtemp(join(home, "work-"));
+  const transfer = join(home, "transfer");
+  const exec = hostExec(cwd, ["secret"]);
+  const all = tools(exec, transfer);
+  const run = (name, args) =>
+    all.find((x) => x.name === `workspace_${name}`).execute("", args);
+  await run("write", { path: "AGENTS.md", content: "Be careful" });
+  assert.deepEqual(await projectContext(exec, []), [
+    { path: join(cwd, "AGENTS.md"), content: "Be careful" },
+  ]);
+  const path = join(home, "service.conf");
+  const result = await run("shell", {
+    command: "printf 'secret: off' > ../service.conf; pwd",
+  });
+  assert.equal(result.content[0].text.trim(), cwd);
+  await run("edit", { path, edits: [{ oldText: "off", newText: "on" }] });
+  assert.equal((await run("read", { path })).content[0].text, "[redacted]: on");
+  await assert.rejects(run("export", { path }), /credential/);
+  await run("write", { path, content: "ready" });
+  const { details } = await run("export", { path });
+  assert.equal(
+    await readFile(join(transfer, details.files[0].id), "utf8"),
+    "ready",
   );
 });
 

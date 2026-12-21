@@ -146,10 +146,18 @@ test("Pi keeps independent conversations on one workspace and discovers MCP once
       child.stdin.write(JSON.stringify({ runId, cancel: true }) + "\n");
     }
     let answer = "";
+    let steer = text === "list";
     while (true) {
       const { runId: id, event } = JSON.parse((await lines.next()).value);
       assert.equal(id, runId);
       assert.notEqual(event.name, "mcp");
+      if (event.type === "steer") {
+        const data = steer ? { text: "change course", files: [] } : null;
+        steer = false;
+        child.stdin.write(
+          JSON.stringify({ runId, response: { id: event.id, data } }) + "\n",
+        );
+      }
       if (event.type === "agent") {
         child.stdin.write(
           JSON.stringify({
@@ -188,7 +196,11 @@ test("Pi keeps independent conversations on one workspace and discovers MCP once
   );
   await prompt("parent", "interrupt");
   await prompt("parent", "list");
-  assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /peer/);
+  assert.match(JSON.stringify(requests.at(-1).messages.at(-2)), /peer/);
+  assert.equal(
+    requests.at(-1).messages.at(-1).content[0].text,
+    "change course",
+  );
   assert.deepEqual(discovery, ["initialize", "tools/list", "tools/call"]);
   child.stdin.end();
   assert.equal((await once(child, "exit"))[0], 0);
