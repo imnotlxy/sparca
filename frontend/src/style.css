@@ -219,7 +219,6 @@
   }
   .muted,
   summary svg,
-  .assistant button,
   .brand button {
     color: var(--muted);
   }
@@ -380,8 +379,10 @@
     width: 100%;
   }
   .entry {
-    padding-top: 27px;
-    padding-bottom: 4px;
+    padding-block: 3px;
+  }
+  .entry.turn {
+    padding-top: 20px;
   }
   .bubble {
     font-size: 15px;
@@ -389,15 +390,17 @@
     overflow-wrap: anywhere;
   }
   .user {
-    width: fit-content;
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 6px;
+  }
+  .user .markdown {
+    min-width: 0;
     max-width: 86%;
-    margin-left: auto;
     border-radius: 17px;
     background: var(--soft);
     padding: 13px 18px;
-  }
-  .assistant {
-    padding-bottom: 12px;
   }
   .markdown > * + * {
     margin-top: 13px;
@@ -439,6 +442,19 @@
     font-size: 13px;
     border-radius: 8px;
   }
+  .activity {
+    font-size: 13px;
+  }
+  .activity summary {
+    padding-block: 4px;
+  }
+  .activity summary:hover {
+    color: var(--ink);
+    background: var(--soft);
+  }
+  .activity .activity {
+    padding-left: 24px;
+  }
   .changes {
     border-radius: 12px;
     border: 1px solid var(--line);
@@ -463,6 +479,7 @@
     font-weight: 400;
     font-size: 12.5px;
   }
+  .activity pre span,
   .changes pre span {
     display: block;
     min-width: max-content;
@@ -700,9 +717,6 @@
   .entry,
   .dock {
     padding-inline: 14px;
-  }
-  .user {
-    max-width: 95%;
   }
   .bubble {
     font-size: 14px;
