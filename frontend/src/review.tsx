@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { structuredPatch } from "diff";
 import { createPortal } from "react-dom";
 import { Virtuoso } from "react-virtuoso";
 import {
@@ -18,9 +19,46 @@ import { Button } from "./ui/button";
 import { api } from "./api";
 import { flush, type Session, useT } from "./store";
 
+type ChangeValue =
+  | string
+  | {
+      kind: string;
+      name: string;
+      endpoint: string;
+      enabled?: boolean;
+      authenticated?: boolean;
+    }
+  | null;
+function changeText(value: ChangeValue) {
+  if (value === null) return "";
+  if (typeof value === "string") return value;
+  return value.kind === "skill"
+    ? value.endpoint
+    : JSON.stringify(value, null, 2);
+}
+function changeDiff(before: ChangeValue, after: ChangeValue) {
+  const from = changeText(before),
+    to = changeText(after);
+  const lines = (text: string) =>
+    text && !from.endsWith("\n") && !to.endsWith("\n") ? text + "\n" : text;
+  return structuredPatch("", "", lines(from), lines(to))
+    .hunks.map((h) => h.lines.join("\n"))
+    .join("\n…\n");
+}
 type Item = {
   id: string;
-  action: keyof ReturnType<typeof actionLabels>;
+  action:
+    | keyof ReturnType<typeof actionLabels>
+    | "push_and_create_pr"
+    | "edit_instructions"
+    | "manage_skill"
+    | "manage_mcp";
+  scope?: "environment" | "global";
+  env?: string;
+  target?: string;
+  name?: string;
+  before?: ChangeValue;
+  after?: ChangeValue;
   endpoint: string;
   login: string;
   repo: string;
@@ -56,7 +94,7 @@ export function Diff({
   const t = useT();
   return (
     <pre>
-      {truncated && <small>{t("Preview truncated", "预览已截断")}</small>}
+      {truncated && <small>{t("review.previewTruncated")}</small>}
       {text.split("\n").map((line, i) => (
         <span
           key={i}
@@ -99,13 +137,13 @@ function Git({
     return () => abort.abort();
   }, [base, path, version, history]);
   if (error) return <p role="alert">{error}</p>;
-  if (!snapshot) return <small>{t("Loading…", "加载中…")}</small>;
+  if (!snapshot) return <small>{t("common.loading")}</small>;
   if (!snapshot.paths.length)
-    return <small>{t("No repositories checked out.", "尚未检出仓库。")}</small>;
+    return <small>{t("review.noRepositoriesCheckedOut")}</small>;
   return (
     <>
       <select
-        aria-label={t("Repository", "仓库")}
+        aria-label={t("common.repository")}
         value={snapshot.path}
         onChange={(e) => select(e.target.value)}
       >
@@ -145,7 +183,7 @@ function Git({
           <Diff text={snapshot.diff} />
         </div>
       ) : (
-        <small>{t("No changes", "暂无变更")}</small>
+        <small>{t("review.noChanges")}</small>
       )}
     </>
   );
@@ -162,6 +200,13 @@ function Request({
   const [editing, edit] = useState(false);
   const [feedback, set] = useState("");
   const [busy, sending] = useState(false);
+  const labels = {
+    ...actionLabels(t),
+    push_and_create_pr: t("review.pushBranchAndCreatePr"),
+    edit_instructions: t("review.editAgentsMd"),
+    manage_skill: t("review.manageSkill"),
+    manage_mcp: t("review.manageMcpServer"),
+  };
   const Icon =
     item.action === "push"
       ? GitBranch
@@ -182,14 +227,30 @@ function Request({
     <article className="grid min-w-0 gap-3 rounded-xl border p-4 mb-3">
       <div className="row font-semibold">
         <Icon />
-        {actionLabels(t)[item.action]} {item.number && `#${item.number}`}
+        {labels[item.action]} {item.number && `#${item.number}`}
       </div>
-      <div>
-        <div>{item.repo}</div>
-        <small>
-          {item.login} · {item.endpoint}
-        </small>
-      </div>
+      {item.scope ? (
+        <>
+          <div>
+            {item.scope === "global"
+              ? t("common.global")
+              : item.env === "host"
+                ? t("common.host")
+                : item.target}{" "}
+            · {item.name ?? "AGENTS.md"}
+          </div>
+          <div className="changes my-0">
+            <Diff text={changeDiff(item.before!, item.after!)} />
+          </div>
+        </>
+      ) : (
+        <div>
+          <div>{item.repo}</div>
+          <small>
+            {item.login} · {item.endpoint}
+          </small>
+        </div>
+      )}
       {item.head && (
         <code>
           {item.head} → {item.base}
@@ -197,7 +258,8 @@ function Request({
       )}
       {item.sha && (
         <code>
-          {item.branch} · {item.sha}
+          {!item.head && `${item.branch} · `}
+          {item.sha}
         </code>
       )}
       {item.title && <b>{item.title}</b>}
@@ -211,10 +273,7 @@ function Request({
         <textarea
           rows={3}
           autoFocus
-          placeholder={t(
-            "What should the agent change?",
-            "希望 Agent 如何修改？",
-          )}
+          placeholder={t("review.whatShouldTheAgentChange")}
           value={feedback}
           onChange={(e) => set(e.target.value)}
         />
@@ -228,14 +287,14 @@ function Request({
               variant="ghost"
               onClick={() => edit(false)}
             >
-              {t("Cancel", "取消")}
+              {t("common.cancel")}
             </Button>
             <Button
               disabled={busy || !feedback.trim()}
               size="sm"
               onClick={() => decide("revise")}
             >
-              {t("Request changes", "要求修改并重提")}
+              {t("review.requestChanges")}
             </Button>
           </>
         ) : (
@@ -247,7 +306,7 @@ function Request({
               className="mr-auto"
               onClick={() => decide("reject")}
             >
-              {t("Reject", "拒绝")}
+              {t("review.reject")}
             </Button>
             <Button
               disabled={busy}
@@ -255,11 +314,11 @@ function Request({
               variant="outline"
               onClick={() => edit(true)}
             >
-              {t("Revise", "要求修改")}
+              {t("review.revise")}
             </Button>
             <Button disabled={busy} size="sm" onClick={() => decide("approve")}>
               <Check />
-              {t("Approve", "批准")}
+              {t("review.approve")}
             </Button>
           </>
         )}
@@ -295,13 +354,13 @@ export function ReviewPanel({
       });
     return () => abort.abort();
   }, [path, version, refresh, open]);
-  const title = t("Session review", "会话审阅");
+  const title = t("review.sessionReview");
   const count = items.pending.length;
   const tabs = {
-    review: t("Pending", "待审批"),
-    attached: t("Attached", "已关联"),
-    diff: t("Diff", "变更"),
-    history: t("History", "历史"),
+    review: t("review.pending"),
+    attached: t("review.attached"),
+    diff: t("review.diff"),
+    history: t("review.history"),
   };
   return (
     <>
@@ -326,7 +385,7 @@ export function ReviewPanel({
             <Button
               size="icon-sm"
               variant="ghost"
-              title={t("Refresh", "刷新")}
+              title={t("common.refresh")}
               onClick={() => {
                 fail("");
                 reload((n) => n + 1);
@@ -337,7 +396,7 @@ export function ReviewPanel({
             <Button
               size="icon-sm"
               variant="ghost"
-              title={t("Close", "关闭")}
+              title={t("common.close")}
               onClick={() => toggle(false)}
             >
               <X />
@@ -396,7 +455,7 @@ export function ReviewPanel({
                   />
                 ))
               ) : (
-                <small>{t("No pending requests.", "暂无待审批操作。")}</small>
+                <small>{t("review.noPendingRequests")}</small>
               )
             ) : tab === "attached" ? (
               items.attached.length ? (
@@ -422,15 +481,13 @@ export function ReviewPanel({
                         target="_blank"
                         rel="noreferrer"
                       >
-                        {t("Open on platform", "在平台查看")} ↗
+                        {t("review.openOnPlatform")} ↗
                       </a>
                     )}
                   </details>
                 ))
               ) : (
-                <small>
-                  {t("No attached issues or PRs.", "暂无关联的 Issue 或 PR。")}
-                </small>
+                <small>{t("review.noAttachedIssuesOrPrs")}</small>
               )
             ) : (
               <Git

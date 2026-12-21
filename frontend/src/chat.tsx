@@ -19,6 +19,8 @@ import {
   LoaderCircle,
   Plus,
   Paperclip,
+  Pencil,
+  ListPlus,
   Download,
   X,
   Square,
@@ -39,6 +41,7 @@ import {
   useApp,
   useT,
   type Session,
+  type PendingMessage,
 } from "./store";
 import { useModels, thinkingLevel } from "./models";
 import { modelIcon } from "./model-icon";
@@ -123,8 +126,8 @@ function Review({ session, entry }: { session: Session; entry: Entry }) {
   const [error, setError] = useState("");
   return (
     <Form
-      title={t("Review environment", "检查环境")}
-      action={t("Save environment", "保存环境")}
+      title={t("chat.reviewEnvironment")}
+      action={t("chat.saveEnvironment")}
       onSave={async (data) => {
         try {
           await promote(
@@ -139,7 +142,7 @@ function Review({ session, entry }: { session: Session; entry: Entry }) {
       }}
     >
       <label>
-        {t("Name", "名称")}
+        {t("common.name")}
         <input
           name="name"
           defaultValue={session.draft?.name}
@@ -149,10 +152,8 @@ function Review({ session, entry }: { session: Session; entry: Entry }) {
       </label>
       {existing && (
         <select name="mode">
-          <option value="overwrite">
-            {t("Replace environment", "覆盖原环境")}
-          </option>
-          <option value="copy">{t("Save as new", "另存为新环境")}</option>
+          <option value="overwrite">{t("chat.replaceEnvironment")}</option>
+          <option value="copy">{t("chat.saveAsNew")}</option>
         </select>
       )}
       <code>{proposal.image}</code>
@@ -171,7 +172,7 @@ function Review({ session, entry }: { session: Session; entry: Entry }) {
         </code>
       ))}
       <label>
-        {t("Tested setup script", "已试跑的安装脚本")}
+        {t("chat.testedSetupScript")}
         <textarea
           className="font-mono"
           readOnly
@@ -203,7 +204,7 @@ function Proposal({ entry }: { entry: Entry }) {
       onClick={() => show(<Review session={session} entry={entry} />)}
     >
       <Box />
-      {t("Review environment", "检查环境")}
+      {t("chat.reviewEnvironment")}
     </Button>
   );
 }
@@ -228,13 +229,13 @@ function AgentCard({ entry: e }: { entry: Entry }) {
   const agent = useApp((s) => s.sessions.find((a) => a.id === id));
   const label = e.outcome
     ? e.outcome.status === "done"
-      ? t("Task completed", "任务完成")
+      ? t("chat.taskCompleted")
       : e.outcome.status
     : e.sender
-      ? t("Message from", "来自")
+      ? t("chat.messageFrom")
       : e.name === "delegate_task"
-        ? t("Delegated to", "委派给")
-        : t("Sent to", "发送给");
+        ? t("chat.delegatedTo")
+        : t("chat.sentTo");
   return (
     <div className="agent-card">
       <div className="flex">
@@ -251,7 +252,7 @@ function AgentCard({ entry: e }: { entry: Entry }) {
         </button>
         {agent && (
           <button
-            title={t("Open conversation", "打开对话")}
+            title={t("chat.openConversation")}
             onClick={() => go("chat", agent.id)}
           >
             <ArrowUpRight />
@@ -273,14 +274,9 @@ function ActivityGroup({ group, running }: { group: Group; running?: string }) {
   const { tools, shell, edit } = group.counts;
   const pending = group.run === running && group.pending;
   const summary = [
-    tools &&
-      t(
-        `${tools} tool ${tools === 1 ? "call" : "calls"}`,
-        `${tools} 次工具调用`,
-      ),
-    edit && t(`${edit} ${edit === 1 ? "edit" : "edits"}`, `${edit} 次编辑`),
-    shell &&
-      t(`${shell} ${shell === 1 ? "command" : "commands"}`, `${shell} 条命令`),
+    tools && t("chat.tools", { count: tools }),
+    edit && t("chat.edits", { count: edit }),
+    shell && t("chat.commands", { count: shell }),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -316,7 +312,7 @@ const Tool = memo(function Tool({ entry: e }: { entry: Entry }) {
         <ChevronRight />
         {e.name === "workspace_shell" ? <Terminal /> : <FileCode2 />}
         <span className="truncate">
-          {e.title || e.name || t("Output", "输出")}
+          {e.title || e.name || t("chat.output")}
         </span>
         <span
           className={`ml-auto whitespace-nowrap ${failed ? "text-red-500" : "text-emerald-600"}`}
@@ -324,9 +320,9 @@ const Tool = memo(function Tool({ entry: e }: { entry: Entry }) {
           {e.type === "tool" ? (
             "…"
           ) : e.code != null ? (
-            `${t("Exit", "退出码")} ${e.code}`
+            `${t("chat.exit")} ${e.code}`
           ) : failed ? (
-            t("Error", "错误")
+            t("chat.error")
           ) : (
             <Check />
           )}
@@ -363,8 +359,8 @@ const Bubble = memo(function Bubble({ entry: e }: { entry: Entry }) {
       <div className="muted">
         {e.error ||
           (e.status === "cancelled"
-            ? t("Stopped", "已停止")
-            : t("Interrupted", "运行中断"))}
+            ? t("chat.stopped")
+            : t("chat.interrupted"))}
       </div>
     );
   if (e.type === "tool" || e.type === "result") {
@@ -392,7 +388,7 @@ const Bubble = memo(function Bubble({ entry: e }: { entry: Entry }) {
           className="muted"
           variant="ghost"
           size="icon-sm"
-          title={t("Copy", "复制")}
+          title={t("chat.copy")}
           onClick={async () => {
             await navigator.clipboard.writeText(e.text);
             setCopied(true);
@@ -423,6 +419,84 @@ function ImagePreview({ file }: { file: File }) {
   );
 }
 
+function Pending({
+  message,
+  onError,
+}: {
+  message: PendingMessage;
+  onError: (error: string) => void;
+}) {
+  const t = useT();
+  const [draft, edit] = useState<string>();
+  async function change(text?: string) {
+    try {
+      await api(`sessions/${message.session}/pending/${message.messageId}`, {
+        method: text === undefined ? "DELETE" : "PATCH",
+        body: text === undefined ? undefined : JSON.stringify({ text }),
+      });
+      edit(undefined);
+    } catch (error) {
+      onError(String(error));
+    }
+  }
+  return (
+    <div className="row px-2 py-1 text-sm">
+      <small className="shrink-0">
+        {message.mode === "steer" ? t("chat.steer") : t("chat.queued")}
+      </small>
+      {draft === undefined ? (
+        <>
+          <span className="grow truncate">
+            {[message.text, ...message.files.map((f) => f.name)].join(" · ")}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            title={t("common.edit")}
+            onClick={() => edit(message.text)}
+          >
+            <Pencil />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            title={t("chat.withdraw")}
+            onClick={() => change()}
+          >
+            <X />
+          </Button>
+        </>
+      ) : (
+        <>
+          <textarea
+            className="grow min-w-0"
+            autoFocus
+            value={draft}
+            onChange={(e) => edit(e.target.value)}
+          />
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            title={t("common.save")}
+            disabled={!draft.trim() && !message.files.length}
+            onClick={() => change(draft)}
+          >
+            <Check />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            title={t("common.cancel")}
+            onClick={() => edit(undefined)}
+          >
+            <X />
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Composer({
   catalog,
   session,
@@ -439,6 +513,7 @@ function Composer({
   onSend: () => void;
 }) {
   const t = useT();
+  const messages = useApp((s) => s.messages);
   const { models, byId, depths, loading, error: modelError } = catalog;
   const [error, setError] = useState("");
   const [text, setText] = useState("");
@@ -456,8 +531,7 @@ function Composer({
       model,
       model.id === session.model ? session.level : undefined,
     );
-  const ready =
-    !!model && (!!text.trim() || files.length > 0) && !running && !sending;
+  const ready = !!model && (!!text.trim() || files.length > 0) && !sending;
   const path = `sessions/${session.id}/runs/`;
   function attach(incoming: File[]) {
     request.current = undefined;
@@ -465,10 +539,12 @@ function Composer({
     setFiles((current) => [...current, ...attachments]);
     setError("");
   }
-  async function send() {
+  async function send(
+    mode: PendingMessage["mode"] | undefined = running ? "steer" : undefined,
+  ) {
     if (!ready) return;
-    if (!useApp.getState().gitIdentity) {
-      show(<GitIdentityForm onSend={send} />);
+    if (session.env !== "host" && !useApp.getState().gitIdentity) {
+      show(<GitIdentityForm onSend={() => send(mode)} />);
       return;
     }
     setSending(true);
@@ -488,6 +564,7 @@ function Composer({
         method: "PUT",
         body: JSON.stringify({
           text,
+          mode,
           model: model.id,
           level,
           files: files.map(({ file, id }) => ({ id, name: file.name })),
@@ -522,6 +599,13 @@ function Composer({
           {error}
         </p>
       )}
+      <div className="max-h-[30vh] overflow-auto">
+        {messages
+          .filter((m) => m.session === session.id)
+          .map((m) => (
+            <Pending key={m.messageId} message={m} onError={setError} />
+          ))}
+      </div>
       <div className="composer">
         <div className="row flex-wrap">
           {files.map(({ file, id }) => (
@@ -535,7 +619,7 @@ function Composer({
                 disabled={sending}
                 variant="ghost"
                 size="icon-xs"
-                aria-label={`${t("Remove", "移除")} ${file.name}`}
+                aria-label={`${t("common.remove")} ${file.name}`}
                 onClick={() => {
                   request.current = undefined;
                   setFiles(files.filter((x) => x.id !== id));
@@ -551,8 +635,8 @@ function Composer({
           disabled={sending}
           placeholder={
             setup
-              ? t("Describe your environment requirements…", "描述环境需求…")
-              : t("Ask Sparca or describe a task…", "向 Sparca 提问或描述任务…")
+              ? t("chat.environmentPlaceholder")
+              : t("chat.askSparcaOrDescribeATask")
           }
           value={text}
           onPaste={(e) => {
@@ -574,11 +658,11 @@ function Composer({
               !e.nativeEvent.isComposing
             ) {
               e.preventDefault();
-              void send();
+              void send(running && e.altKey ? "queue" : undefined);
             }
           }}
         />
-        <div className="row gap-1">
+        <div className="row gap-1 flex-wrap">
           <input
             ref={picker}
             hidden
@@ -593,7 +677,7 @@ function Composer({
             disabled={sending}
             variant="ghost"
             size="icon-sm"
-            title={t("Attach files", "上传文件")}
+            title={t("chat.attachFiles")}
             onClick={() => picker.current?.click()}
           >
             <Paperclip />
@@ -635,29 +719,51 @@ function Composer({
           ) : (
             <Button variant="outline" onClick={() => go("providers")}>
               <Plus />
-              {t("Connect provider", "连接提供商")}
+              {t("common.connectProvider")}
             </Button>
           )}
           {running ? (
-            <Button
-              size="icon-sm"
-              className="ml-auto rounded-full"
-              title={t("Stop", "停止")}
-              onClick={() =>
-                api(path + running, { method: "DELETE" }).catch((e) =>
-                  setError(String(e)),
-                )
-              }
-            >
-              <Square />
-            </Button>
+            <div className="row ml-auto gap-1">
+              <Button
+                disabled={!ready}
+                size="sm"
+                variant="ghost"
+                title={t("chat.sendAfterThisTaskAltEnter")}
+                onClick={() => send("queue")}
+              >
+                <ListPlus />
+                {t("chat.queue")}
+              </Button>
+              <Button
+                disabled={!ready}
+                size="sm"
+                variant="outline"
+                title={t("chat.guideTheCurrentResponseEnter")}
+                onClick={() => send("steer")}
+              >
+                <Send />
+                {t("chat.steer")}
+              </Button>
+              <Button
+                size="icon-sm"
+                className="ml-auto rounded-full"
+                title={t("chat.stop")}
+                onClick={() =>
+                  api(path + running, { method: "DELETE" }).catch((e) =>
+                    setError(String(e)),
+                  )
+                }
+              >
+                <Square />
+              </Button>
+            </div>
           ) : (
             <Button
               size="icon-sm"
               className="ml-auto rounded-full"
-              title={t("Send", "发送")}
+              title={t("chat.send")}
               disabled={!ready}
-              onClick={send}
+              onClick={() => send()}
             >
               <ArrowUp />
             </Button>
@@ -674,7 +780,7 @@ function Composer({
           {metrics?.context == null
             ? "—"
             : metrics.context.toFixed(1) + "%"}{" "}
-          {t("context", "上下文")}
+          {t("chat.context")}
         </span>
         <span>
           <Zap />
@@ -730,13 +836,13 @@ export default function Chat({
             className="row pointer-events-none absolute top-2 z-10 self-center rounded-full border bg-background px-3 py-1 shadow-sm animate-in fade-in [animation-delay:150ms] [animation-fill-mode:backwards]"
           >
             <LoaderCircle className="size-4 motion-safe:animate-spin" />
-            {t("Loading earlier messages…", "正在加载更早的消息…")}
+            {t("chat.loadingEarlierMessages")}
           </small>
         )}
         {error && (
           <div role="alert" className="row justify-center">
             {error}
-            <Button onClick={retry}>{t("Retry", "重试")}</Button>
+            <Button onClick={retry}>{t("chat.retry")}</Button>
           </div>
         )}
         {history.rows.length ? (
@@ -779,17 +885,12 @@ export default function Chat({
               <>
                 <Logo size={44} />
                 <h1>{session.name}</h1>
-                {setup && (
-                  <p>
-                    {t(
-                      "Which tools, versions and setup commands do you need?",
-                      "需要哪些工具、版本和安装命令？",
-                    )}
-                  </p>
-                )}
+                {setup && <p>{t("chat.setupPrompt")}</p>}
                 <div className="row muted">
                   <Box />
-                  {env?.name}
+                  {session.env === "host"
+                    ? t("common.hostNoIsolation")
+                    : env?.name}
                   <code>{env?.image}</code>
                 </div>
               </>
@@ -799,7 +900,7 @@ export default function Chat({
         {running && (
           <small className="row justify-center">
             <LoaderCircle className="animate-spin" />
-            {t("Running", "运行中")}
+            {t("chat.running")}
           </small>
         )}
         {session.archived ? (
@@ -807,7 +908,7 @@ export default function Chat({
             className="m-6 self-center"
             onClick={() => saveSession({ ...session, archived: false })}
           >
-            {t("Restore", "恢复")}
+            {t("common.restore")}
           </Button>
         ) : (
           <Composer

@@ -51,10 +51,10 @@ export function Insights() {
   const sum = (key: "input" | "output" | "cost") =>
     rows.reduce((n, p) => n + (p[key] ?? 0), 0);
   const labels = [
-    t("Sessions", "会话"),
-    t("Input tokens", "输入 Token"),
-    t("Output tokens", "输出 Token"),
-    t("Cost", "费用"),
+    t("common.sessions"),
+    t("insights.inputTokens"),
+    t("insights.outputTokens"),
+    t("insights.cost"),
   ];
   const compact = (n: number) =>
     Intl.NumberFormat("en", {
@@ -69,9 +69,9 @@ export function Insights() {
   ];
   return (
     <div className="page">
-      <Title title={t("Insights", "用量分析")}>
+      <Title title={t("common.insights")}>
         <label className="row">
-          {t("Last", "近")}
+          {t("insights.last")}
           <input
             className="w-24!"
             type="number"
@@ -82,13 +82,13 @@ export function Insights() {
                 set(e.target.valueAsNumber);
             }}
           />
-          {t("days", "天")}
+          {t("insights.days")}
         </label>
       </Title>
       {!report ? (
-        error || t("Loading…", "加载中…")
+        error || t("common.loading")
       ) : !rows.length ? (
-        t("No usage in this period", "所选时间段没有用量记录")
+        t("insights.noUsageInThisPeriod")
       ) : (
         <>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -156,9 +156,9 @@ export function Insights() {
               <thead>
                 <tr>
                   {[
-                    t("Provider", "提供商"),
+                    t("insights.provider"),
                     ...labels.slice(0, 3),
-                    t("Cache hit", "缓存命中率"),
+                    t("insights.cacheHit"),
                     labels[3],
                   ].map((x) => (
                     <th key={x}>{x}</th>

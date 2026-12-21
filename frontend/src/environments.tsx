@@ -19,6 +19,7 @@ import {
   freshEnv,
   upsert,
   createSession,
+  removeEnvironment,
   type Environment,
   type Credential,
   type Repository,
@@ -27,15 +28,15 @@ import {
 function useNetworks() {
   const t = useT();
   return {
-    restricted: t("Restricted", "受限"),
-    packages: t("Package managers", "允许包管理器"),
-    open: t("Unrestricted", "无限制"),
+    restricted: t("environments.restricted"),
+    packages: t("environments.packageManagers"),
+    open: t("environments.unrestricted"),
   };
 }
 function useRunners() {
   const t = useT();
   return [
-    { id: "local", name: t("Local", "本机") },
+    { id: "local", name: t("environments.local") },
     ...useApp((s) => s.services).filter((x) => x.kind === "runners"),
   ];
 }
@@ -53,7 +54,7 @@ function CredentialFields({
     <div className="card stack">
       <div className="row">
         <select
-          aria-label={t("Type", "类型")}
+          aria-label={t("environments.type")}
           value={value.kind}
           onChange={(e) =>
             set({
@@ -64,9 +65,7 @@ function CredentialFields({
           }
         >
           <option value="header">HTTPS header</option>
-          <option value="env">
-            {t("Environment variable (not recommended)", "环境变量（不推荐）")}
-          </option>
+          <option value="env">{t("environments.environmentVariable")}</option>
         </select>
         <Button type="button" variant="ghost" size="icon" onClick={remove}>
           <X />
@@ -83,14 +82,14 @@ function CredentialFields({
       <div className="row">
         <input
           required
-          placeholder={t("Name", "名称")}
+          placeholder={t("common.name")}
           value={value.key}
           onChange={(e) => set({ ...value, key: e.target.value })}
         />
         <input
           required={!value.ref}
           type="password"
-          placeholder={value.ref ? t("Saved", "已保存") : t("Value", "值")}
+          placeholder={value.ref ? t("common.saved") : t("environments.value")}
           value={value.value || ""}
           onChange={(e) => set({ ...value, value: e.target.value })}
         />
@@ -133,11 +132,11 @@ export function EnvironmentForm({
     set({ ...env, credentials });
   return (
     <Form
-      action={layoutChanged ? t("Review with Pi", "交给 Pi 验证") : undefined}
+      action={layoutChanged ? t("environments.reviewWithPi") : undefined}
       title={
         initial.name
-          ? t("Edit environment", "编辑环境")
-          : t("New environment", "新建环境")
+          ? t("environments.editEnvironment")
+          : t("environments.newEnvironment")
       }
       onSave={async (form) => {
         if (busy) return;
@@ -173,25 +172,18 @@ export function EnvironmentForm({
           {error}
         </p>
       )}
-      {initial.name && (
-        <small>
-          {t(
-            "Sessions that have already run keep their original environment.",
-            "已运行的会话保留原环境。",
-          )}
-        </small>
-      )}
+      {initial.name && <small>{t("environments.pinnedNotice")}</small>}
       <label>
-        {t("Name", "名称")}
+        {t("common.name")}
         <input {...field("name")} required pattern=".*\S.*" />
       </label>
       <div className="grid grid-cols-2 gap-3">
         <label>
-          {t("Podman image", "Podman 镜像")}
+          {t("environments.podmanImage")}
           <input required {...field("image")} />
         </label>
         <label>
-          {t("Device", "设备")}
+          {t("environments.device")}
           <select {...field("runner")}>
             {runners.map((r) => (
               <option key={r.id} value={r.id}>
@@ -205,16 +197,9 @@ export function EnvironmentForm({
         value={env.repositories ?? []}
         onChange={(repositories) => set({ ...env, repositories })}
       />
-      {layoutChanged && (
-        <small>
-          {t(
-            "Pi will test the revised layout before you replace the environment or save a copy.",
-            "Pi 将验证新的仓库布局，之后可覆盖环境或另存。",
-          )}
-        </small>
-      )}
+      {layoutChanged && <small>{t("environments.trialNotice")}</small>}
       <div className="row justify-between">
-        <b>{t("Environment variables", "环境变量")}</b>
+        <b>{t("environments.environmentVariables")}</b>
         <Button
           type="button"
           variant="outline"
@@ -222,7 +207,7 @@ export function EnvironmentForm({
           onClick={() => setVariables([...variables, ["", ""]])}
         >
           <Plus />
-          {t("Add", "添加")}
+          {t("common.add")}
         </Button>
       </div>
       {variables.map(([key, value], i) => (
@@ -230,12 +215,12 @@ export function EnvironmentForm({
           <input
             required
             pattern="[A-Za-z_][A-Za-z0-9_]*"
-            placeholder={t("Name", "名称")}
+            placeholder={t("common.name")}
             value={key}
             ref={(el) => {
               el?.setCustomValidity(
                 variables.some(([k], j) => i !== j && k === key)
-                  ? t("Duplicate name", "名称重复")
+                  ? t("environments.duplicateName")
                   : "",
               );
             }}
@@ -244,7 +229,7 @@ export function EnvironmentForm({
             }
           />
           <input
-            placeholder={t("Value", "值")}
+            placeholder={t("environments.value")}
             value={value}
             onChange={(e) =>
               setVariables(variables.with(i, [key, e.target.value]))
@@ -261,21 +246,13 @@ export function EnvironmentForm({
         </div>
       ))}
       <label>
-        {t("Setup · once per image, in /", "Setup · 构建镜像时在 / 执行")}
+        {t("environments.setupOncePerImageIn")}
         <textarea rows={3} className="font-mono" {...field("script")} />
       </label>
       <label>
-        {t(
-          "After checkout · once per workspace, in /workspace",
-          "After checkout · 每个工作区在 /workspace 执行一次",
-        )}
+        {t("environments.afterCheckout")}
         <textarea rows={4} className="font-mono" {...field("afterCheckout")} />
-        <small>
-          {t(
-            "All repositories and a private snapshot of /cache are available here.",
-            "此时所有仓库已就绪，并挂载了 /cache 的私有快照。",
-          )}
-        </small>
+        <small>{t("environments.workspaceHelp")}</small>
       </label>
       <GitReadField
         inherit
@@ -283,7 +260,7 @@ export function EnvironmentForm({
         onChange={(gitRead) => set({ ...env, gitRead })}
       />
       <label>
-        {t("Network access", "网络权限")}
+        {t("environments.networkAccess")}
         <select {...field("network")}>
           {Object.entries(networks).map(([id, label]) => (
             <option key={id} value={id}>
@@ -294,12 +271,12 @@ export function EnvironmentForm({
       </label>
       {env.network !== "open" && (
         <label>
-          {t("Allowed hosts", "白名单")}
+          {t("environments.allowedHosts")}
           <textarea {...field("hosts")} placeholder="github.com" />
         </label>
       )}
       <div className="row justify-between">
-        <b>{t("Credentials", "凭据")}</b>
+        <b>{t("environments.credentials")}</b>
         <Button
           type="button"
           variant="outline"
@@ -312,7 +289,7 @@ export function EnvironmentForm({
           }
         >
           <Plus />
-          {t("Add", "添加")}
+          {t("common.add")}
         </Button>
       </div>
       {credentials.map((c, i) => (
@@ -336,7 +313,7 @@ export function EnvironmentForm({
       ))}
       {!layoutChanged && (
         <Button type="submit" variant="outline" name="author" disabled={busy}>
-          {t("Configure and test with Pi", "让 Pi 配置并验证")}
+          {t("environments.configureAndTestWithPi")}
         </Button>
       )}
     </Form>
@@ -361,10 +338,10 @@ export function Environments() {
   const [message, setMessage] = useState("");
   return (
     <div className="page">
-      <Title title={t("Environments", "环境")}>
+      <Title title={t("common.environments")}>
         <Button onClick={() => show(<EnvironmentForm initial={freshEnv()} />)}>
           <Plus />
-          {t("New environment", "新建环境")}
+          {t("environments.newEnvironment")}
         </Button>
       </Title>
       {message && <p role="status">{message}</p>}
@@ -381,7 +358,7 @@ export function Environments() {
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  title={t("Edit", "编辑")}
+                  title={t("common.edit")}
                   onClick={() => show(<EnvironmentForm initial={env} />)}
                 >
                   <Pencil />
@@ -389,20 +366,18 @@ export function Environments() {
                 <Remove
                   name={env.name}
                   disabled={count > 0}
-                  onRemove={() =>
-                    update({ envs: envs.filter((x) => x !== env) })
-                  }
+                  onRemove={() => removeEnvironment(env.id)}
                 />
               </div>
               <code>{env.image}</code>
               {env.repositories?.map((r) => (
                 <small key={r.directory}>
-                  {r.directory} · {r.branch || t("Default branch", "默认分支")}
+                  {r.directory} · {r.branch || t("common.defaultBranch")}
                 </small>
               ))}
               <div className="row">
                 <Button variant="outline" size="sm" onClick={() => author(env)}>
-                  {t("Revise with Pi", "让 Pi 修改")}
+                  {t("environments.reviseWithPi")}
                 </Button>
                 <Button
                   variant="ghost"
@@ -412,13 +387,13 @@ export function Environments() {
                       await api(`environments/${env.id}/cache`, {
                         method: "DELETE",
                       });
-                      setMessage(t("Cache cleared", "缓存已清空"));
+                      setMessage(t("environments.cacheCleared"));
                     } catch (e) {
                       setMessage(String(e));
                     }
                   }}
                 >
-                  {t("Clear cache", "清空缓存")}
+                  {t("environments.clearCache")}
                 </Button>
               </div>
               <div className="row muted">
@@ -433,16 +408,14 @@ export function Environments() {
               </div>
               <GitReadSummary value={env.gitRead} />
               <div className="row justify-between border-t pt-3">
-                <small>
-                  {count} {t(count === 1 ? "session" : "sessions", "个会话")}
-                </small>
+                <small>{t("environments.sessions", { count })}</small>
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => newSession(env.id)}
                 >
                   <Plus />
-                  {t("New session", "新建会话")}
+                  {t("common.newSession")}
                 </Button>
               </div>
             </article>
@@ -468,23 +441,23 @@ function NewSession({ initial }: { initial?: string }) {
   const networks = useNetworks();
   const runners = useRunners();
   const [runner, setRunner] = useState("local");
-  function start(env: Environment, setup = false) {
+  function start(env: Environment | "host", setup = false) {
     const id = newId();
     createSession({
       autoName: !name.trim(),
-      name: name.trim() || t("New session", "新会话"),
-      env: env.id,
+      name: name.trim() || t("environments.untitledSession"),
+      env: env === "host" ? env : env.id,
       repositories: [],
       branches,
-      draft: setup ? env : undefined,
+      draft: setup && env !== "host" ? env : undefined,
       id,
       group: "",
     });
   }
   return (
     <Form
-      title={t("New session", "新建会话")}
-      action={id === "new" ? t("Configure", "配置") : t("Create", "创建")}
+      title={t("common.newSession")}
+      action={id === "new" ? t("common.configure") : t("environments.create")}
       onSave={() => {
         if (id === "new")
           show(<EnvironmentForm initial={freshEnv()} done={start} />);
@@ -500,22 +473,19 @@ function NewSession({ initial }: { initial?: string }) {
             },
             true,
           );
-        } else start(envs.find((x) => x.id === id)!);
+        } else start(id === "host" ? id : envs.find((x) => x.id === id)!);
       }}
     >
       <label>
-        {t("Session name", "会话名称")}
+        {t("environments.sessionName")}
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={t(
-            "Generate from the first message",
-            "留空则根据首条消息自动生成",
-          )}
+          placeholder={t("environments.generateFromTheFirstMessage")}
         />
       </label>
       <label>
-        {t("Environment", "环境")}
+        {t("environments.environment")}
         <select
           value={id}
           onChange={(e) => {
@@ -528,13 +498,19 @@ function NewSession({ initial }: { initial?: string }) {
               {env.name}
             </option>
           ))}
-          <option value="new">＋ {t("New environment", "新建环境")}</option>
-          <option value="ai">{t("Set up with Pi", "让 Pi 配置")}</option>
+          <option value="host">{t("common.host")}</option>
+          <option value="new">＋ {t("environments.newEnvironment")}</option>
+          <option value="ai">{t("environments.setUpWithPi")}</option>
         </select>
       </label>
+      {id === "host" && (
+        <p className="rounded-lg border p-3 text-sm text-amber-700 dark:text-amber-400">
+          {t("environments.hostWarning")}
+        </p>
+      )}
       {id === "ai" && (
         <label>
-          {t("Environment name", "环境名称")}
+          {t("environments.environmentName")}
           <input
             required
             pattern=".*\S.*"
@@ -546,7 +522,7 @@ function NewSession({ initial }: { initial?: string }) {
       {id === "ai" && (
         <>
           <label>
-            {t("Device", "设备")}
+            {t("environments.device")}
             <select value={runner} onChange={(e) => setRunner(e.target.value)}>
               {runners.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -557,7 +533,7 @@ function NewSession({ initial }: { initial?: string }) {
           </label>
           <GitReadField inherit value={gitRead} onChange={setGitRead} />
           <label>
-            {t("Network access", "网络权限")}
+            {t("environments.networkAccess")}
             <select
               value={network}
               onChange={(e) =>
@@ -580,9 +556,9 @@ function NewSession({ initial }: { initial?: string }) {
           const dir = repo.directory!;
           return (
             <label key={dir}>
-              {dir} · {t("Branch", "分支")}
+              {dir} · {t("common.branch")}
               <input
-                placeholder={repo.branch || t("Default branch", "默认分支")}
+                placeholder={repo.branch || t("common.defaultBranch")}
                 value={branches[dir] ?? ""}
                 onChange={(e) =>
                   setBranches({ ...branches, [dir]: e.target.value.trim() })

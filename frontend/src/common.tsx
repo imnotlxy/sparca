@@ -11,11 +11,11 @@ import { Button } from "./ui/button";
 import { close, show, update, useApp, useT } from "./store";
 
 export const actionLabels = (t: ReturnType<typeof useT>) => ({
-  create_issue: t("Create issue", "创建 Issue"),
-  create_pr: t("Create PR", "创建 PR"),
-  comment_issue: t("Comment on issue", "评论 Issue"),
-  comment_pr: t("Comment on PR", "评论 PR"),
-  push: t("Push branch", "推送分支"),
+  create_issue: t("common.createIssue"),
+  create_pr: t("common.createPr"),
+  comment_issue: t("common.commentOnIssue"),
+  comment_pr: t("common.commentOnPr"),
+  push: t("common.pushBranch"),
 });
 
 export function Logo({ size = 26 }) {
@@ -61,9 +61,9 @@ export function Form({
           {children}
           <div className="row justify-end mt-2">
             <Button type="button" variant="outline" onClick={close}>
-              {t("Cancel", "取消")}
+              {t("common.cancel")}
             </Button>
-            <Button>{action || t("Save", "保存")}</Button>
+            <Button>{action || t("common.save")}</Button>
           </div>
         </form>
       </DialogContent>
@@ -75,8 +75,8 @@ export function GitIdentityForm({ onSend }: { onSend?: () => void }) {
   const identity = useApp((s) => s.gitIdentity);
   return (
     <Form
-      title={t("Git commit identity", "Git 提交身份")}
-      action={onSend && t("Save and send", "保存并发送")}
+      title={t("common.gitCommitIdentity")}
+      action={onSend && t("common.saveAndSend")}
       onSave={(data) => {
         const name = String(data.get("name")).trim();
         const email = String(data.get("email")).trim();
@@ -85,14 +85,9 @@ export function GitIdentityForm({ onSend }: { onSend?: () => void }) {
         onSend?.();
       }}
     >
-      <p>
-        {t(
-          "Git records this name and email in commits across all sessions.",
-          "所有会话的 Git 提交都会记录此用户名和邮箱。",
-        )}
-      </p>
+      <p>{t("common.identityHelp")}</p>
       <label>
-        {t("User name", "用户名")}
+        {t("common.userName")}
         <input
           name="name"
           required
@@ -101,7 +96,7 @@ export function GitIdentityForm({ onSend }: { onSend?: () => void }) {
         />
       </label>
       <label>
-        {t("Email", "邮箱")}
+        {t("common.email")}
         <input
           name="email"
           type="email"
@@ -122,7 +117,7 @@ export function Remove({
   disabled?: boolean;
 }) {
   const t = useT();
-  const label = t("Delete", "删除");
+  const label = t("common.delete");
   return (
     <Button
       size="icon-sm"
@@ -160,7 +155,7 @@ export function Menu({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
-          title={label ? undefined : t("More", "更多")}
+          title={label ? undefined : t("common.more")}
           variant="ghost"
           size={label ? "sm" : "icon-sm"}
         >

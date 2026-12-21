@@ -55,16 +55,16 @@ function GroupForm({ session }: { session: Session }) {
   ];
   return (
     <Form
-      title={t("Move to group", "移动到分组")}
+      title={t("main.moveToGroup")}
       onSave={() => {
         saveSession({ ...session, group: selected });
         close();
       }}
     >
       <label>
-        {t("New group", "新建分组")}
+        {t("main.newGroup")}
         <input
-          placeholder={t("Group name", "分组名称")}
+          placeholder={t("main.groupName")}
           value={newGroup}
           onChange={(e) => setNewGroup(e.target.value)}
         />
@@ -82,7 +82,7 @@ function GroupForm({ session }: { session: Session }) {
             }}
           >
             {name ? <Folder /> : <MessageSquare />}
-            <span className="truncate">{name || t("Ungrouped", "未分组")}</span>
+            <span className="truncate">{name || t("main.ungrouped")}</span>
             {selected === name && <Check className="ml-auto" />}
           </button>
         ))}
@@ -92,16 +92,16 @@ function GroupForm({ session }: { session: Session }) {
 }
 function SessionMenu({ session }: { session: Session }) {
   const t = useT();
-  const del = t("Delete", "删除");
+  const del = t("common.delete");
   return (
     <Menu
       items={[
         [
-          t("Rename", "重命名"),
+          t("common.rename"),
           () =>
             show(
               <Form
-                title={t("Rename", "重命名")}
+                title={t("common.rename")}
                 onSave={(data) => {
                   saveSession({
                     ...session,
@@ -120,12 +120,9 @@ function SessionMenu({ session }: { session: Session }) {
               </Form>,
             ),
         ],
+        [t("main.moveToGroup"), () => show(<GroupForm session={session} />)],
         [
-          t("Move to group", "移动到分组"),
-          () => show(<GroupForm session={session} />),
-        ],
-        [
-          session.archived ? t("Restore", "恢复") : t("Archive", "归档"),
+          session.archived ? t("common.restore") : t("main.archive"),
           () => {
             saveSession({ ...session, archived: !session.archived });
             if (useApp.getState().active === session.id)
@@ -188,9 +185,7 @@ function Sidebar() {
               size="icon-xs"
               aria-expanded={open}
               title={
-                open
-                  ? t("Collapse subagents", "折叠子代理")
-                  : t("Expand subagents", "展开子代理")
+                open ? t("main.collapseSubagents") : t("main.expandSubagents")
               }
               onClick={() => setExpanded({ ...expanded, [key]: !open })}
             >
@@ -229,7 +224,7 @@ function Sidebar() {
         Sparca
         <Button
           className="ml-auto"
-          title={t("Collapse", "收起")}
+          title={t("main.collapse")}
           size="icon-sm"
           variant="ghost"
           onClick={() => update({ sidebar: false })}
@@ -243,7 +238,7 @@ function Sidebar() {
         onClick={() => newSession()}
       >
         <Plus />
-        {t("New session", "新建会话")}
+        {t("common.newSession")}
         <kbd className="ml-auto">Alt N</kbd>
       </Button>
       <nav>
@@ -252,22 +247,22 @@ function Sidebar() {
           onClick={() => go("environments")}
         >
           <Box />
-          {t("Environments", "环境")}
+          {t("common.environments")}
         </button>
         <button
           className={page === "insights" ? "active" : ""}
           onClick={() => go("insights")}
         >
           <ChartNoAxesColumn />
-          {t("Insights", "用量分析")}
+          {t("common.insights")}
         </button>
       </nav>
       <div className="row justify-between mt-5 px-2">
-        <small>{t("Sessions", "会话")}</small>
+        <small>{t("common.sessions")}</small>
         <Button
           variant="ghost"
           size="icon-xs"
-          title={t("Search", "搜索")}
+          title={t("main.search")}
           onClick={() => setFilter(filter === null ? "" : null)}
         >
           <Search />
@@ -276,7 +271,7 @@ function Sidebar() {
       {filter !== null && (
         <input
           autoFocus
-          placeholder={t("Search", "搜索")}
+          placeholder={t("main.search")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
@@ -286,7 +281,7 @@ function Sidebar() {
           <details open key={group}>
             <summary className="row">
               {group ? <Folder /> : <MessageSquare />}
-              {group || t("Ungrouped", "未分组")}
+              {group || t("main.ungrouped")}
               <ChevronDown className="ml-auto" />
             </summary>
             {items.map(sessionRow)}
@@ -299,7 +294,7 @@ function Sidebar() {
           onClick={() => go("archive")}
         >
           <Archive />
-          {t("Archived", "已归档")}
+          {t("main.archived")}
         </button>
         <button
           className={
@@ -310,11 +305,11 @@ function Sidebar() {
           onClick={() => go("appearance")}
         >
           <Settings2 />
-          {t("Settings", "设置")}
+          {t("common.settings")}
         </button>
         <button disabled={useApp((s) => s.pending) > 0} onClick={signOut}>
           <LogOut />
-          {t("Sign out", "退出登录")}
+          {t("main.signOut")}
         </button>
       </nav>
     </aside>
@@ -325,10 +320,8 @@ function ArchivePage() {
     t = useT();
   return (
     <div className="page">
-      <Title title={t("Archived", "已归档")} />
-      {!list.length && (
-        <small>{t("No archived sessions", "暂无归档会话")}</small>
-      )}
+      <Title title={t("main.archived")} />
+      {!list.length && <small>{t("main.noArchivedSessions")}</small>}
       {list.map((s) => (
         <div key={s.id} className="row border-b py-3">
           <Archive />
@@ -344,7 +337,7 @@ function ArchivePage() {
             onClick={() => saveSession({ ...s, archived: false })}
           >
             <ArchiveRestore />
-            {t("Restore", "恢复")}
+            {t("common.restore")}
           </Button>
           <Remove name={s.name} onRemove={() => deleteSession(s.id)} />
         </div>
@@ -364,7 +357,7 @@ function App() {
       modal,
       theme,
       color,
-      zh,
+      language,
       status,
       error,
       pending,
@@ -383,7 +376,7 @@ function App() {
     return () => controller.abort();
   }, [status]);
   useEffect(() => {
-    document.documentElement.lang = zh ? "zh-CN" : "en";
+    document.documentElement.lang = language;
     document.documentElement.style.setProperty("--brand", color);
     document.documentElement.dataset.theme = theme;
     const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -396,7 +389,7 @@ function App() {
     syncThemeColor();
     dark.addEventListener("change", syncThemeColor);
     return () => dark.removeEventListener("change", syncThemeColor);
-  }, [theme, color, zh]);
+  }, [theme, color, language]);
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (
@@ -438,10 +431,10 @@ function App() {
         {status === "login" ? (
           <Pair />
         ) : status === "loading" ? (
-          <small>{t("Loading…", "加载中…")}</small>
+          <small>{t("common.loading")}</small>
         ) : (
           <Button onClick={() => location.reload()}>
-            {t("Reload workspace", "重新加载工作区")}
+            {t("main.reloadWorkspace")}
           </Button>
         )}
       </div>
@@ -461,13 +454,13 @@ function App() {
               <Button
                 variant="ghost"
                 size="icon-sm"
-                title={t("Menu", "菜单")}
+                title={t("main.menu")}
                 onClick={() => update({ sidebar: true })}
               >
                 <PanelLeft />
               </Button>
             )}
-            {session && env && (
+            {session && (env || session.env === "host") && (
               <>
                 {parent ? (
                   <button
@@ -484,25 +477,33 @@ function App() {
                 )}
                 <b className="truncate">{session.name}</b>
                 <div className="ml-auto" />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="max-w-[42%]"
-                  onClick={() =>
-                    show(
-                      <EnvironmentForm
-                        initial={
-                          session.draft ??
-                          envs.find((e) => e.id === env.id) ??
-                          env
-                        }
-                      />,
-                    )
-                  }
-                >
-                  <i className="dot" />
-                  <span className="truncate">{env.name}</span>
-                </Button>
+                {session.env === "host" ? (
+                  <b className="text-amber-700 dark:text-amber-400">
+                    {t("common.hostNoIsolation")}
+                  </b>
+                ) : (
+                  env && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="max-w-[42%]"
+                      onClick={() =>
+                        show(
+                          <EnvironmentForm
+                            initial={
+                              session.draft ??
+                              envs.find((e) => e.id === env.id) ??
+                              env
+                            }
+                          />,
+                        )
+                      }
+                    >
+                      <i className="dot" />
+                      <span className="truncate">{env.name}</span>
+                    </Button>
+                  )
+                )}
                 {!parent && <SessionMenu session={session} />}
                 <div ref={setReviewSlot} />
               </>
@@ -529,7 +530,7 @@ function App() {
               <Logo size={48} />
               <Button onClick={() => newSession()}>
                 <Plus />
-                {t("New session", "新建会话")}
+                {t("common.newSession")}
               </Button>
             </div>
           )

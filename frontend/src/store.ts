@@ -1,3 +1,5 @@
+import { i18n } from "./i18n";
+export { useT } from "./i18n";
 import { create } from "zustand";
 import type { ReactNode } from "react";
 import type { Detail } from "./activity";
@@ -48,6 +50,8 @@ export type Service = {
   enabled?: boolean;
   tokenRef?: string;
   tokenHeader?: "Authorization" | "x-api-key";
+  env?: string;
+  environmentPermissions?: Record<string, Rules>;
   permissions?: Rules;
   overrides?: Record<string, Rules>;
 };
@@ -131,7 +135,23 @@ export const freshEnv = (): Environment => ({
   hosts: "",
   credentials: [],
 });
+type Layer = {
+  promptPermissions?: Rules;
+  instructions?: string;
+  defaultModel?: ModelChoice;
+};
+export type PendingMessage = {
+  session: string;
+  messageId: string;
+  text: string;
+  mode: "steer" | "queue";
+  files: { id: string; name: string }[];
+};
 type State = {
+  messages: PendingMessage[];
+  layers: Record<string, Layer>;
+  promptPermissions: Rules;
+  syncedRevision: number;
   defaultModel?: ModelChoice;
   lastModel?: ModelChoice;
   detail: Detail;
@@ -141,7 +161,7 @@ type State = {
   page: Page;
   active: string;
   sidebar: boolean;
-  zh: boolean;
+  language: string;
   theme: string;
   color: string;
   modal: ReactNode;
@@ -163,7 +183,7 @@ export const useApp = create<State>(() => ({
   error: "",
   pending: 0,
   sidebar: !mobile.matches,
-  zh: navigator.language.startsWith("zh"),
+  language: i18n.resolvedLanguage ?? "en",
   theme: "system",
   detail: "compact",
   color: "#087e70",
@@ -171,6 +191,10 @@ export const useApp = create<State>(() => ({
   services,
   envs: [{ ...freshEnv(), id: "default", name: "Alpine" }],
   sessions: [],
+  layers: {},
+  promptPermissions: {},
+  syncedRevision: 0,
+  messages: [],
   instructions: "",
   containerTtlDays: 7,
   idleMinutes: 30,
@@ -187,21 +211,39 @@ export const go = (page: Page, active = "") =>
     modal: null,
     sidebar: s.sidebar && !mobile.matches,
   }));
-export const useT = () => (useApp((s) => s.zh) ? chinese : english);
-function chinese(_: string, zh: string) {
-  return zh;
-}
-function english(en: string, _: string) {
-  return en;
-}
+
 export function upsert<T extends { id: string }>(list: T[], item: T) {
   return list.some((x) => x.id === item.id)
     ? list.map((x) => (x.id === item.id ? item : x))
     : [item, ...list];
 }
+export function saveLayer(env: string, patch: Layer) {
+  if (!env) return update(patch);
+  update(({ layers }) => ({
+    layers: { ...layers, [env]: { ...layers[env], ...patch } },
+  }));
+}
+export function removeEnvironment(id: string) {
+  update((s) => {
+    const layers = { ...s.layers };
+    delete layers[id];
+    const services = s.services
+      .filter((service) => service.env !== id)
+      .map((service) => {
+        if (!service.environmentPermissions?.[id]) return service;
+        const environmentPermissions = { ...service.environmentPermissions };
+        delete environmentPermissions[id];
+        return { ...service, environmentPermissions };
+      });
+    return { envs: s.envs.filter((env) => env.id !== id), layers, services };
+  });
+}
 export function createSession(session: Session) {
-  const { defaultModel, lastModel } = useApp.getState();
-  saveSession({ ...(defaultModel ?? lastModel), ...session });
+  const { layers, defaultModel, lastModel } = useApp.getState();
+  saveSession({
+    ...(layers[session.env]?.defaultModel ?? defaultModel ?? lastModel),
+    ...session,
+  });
   go("chat", session.id);
 }
 export function saveSession(session: Session) {
@@ -232,11 +274,13 @@ export function saveService(service: Service) {
 }
 
 const keys = [
+  "layers",
+  "promptPermissions",
   "defaultModel",
   "detail",
   "theme",
   "color",
-  "zh",
+  "language",
   "instructions",
   "gitIdentity",
   "gitRead",
@@ -253,10 +297,24 @@ type Workspace = {
   lastModel: ModelChoice | null;
   settings: Partial<Versioned<Omit<Settings, "detail">>> & {
     detail?: Detail | "text-only";
+    zh?: boolean;
   };
   sessions: Versioned<Session>[];
 };
 const versions = new Map<string, number>();
+function serverSettings(settings: Workspace["settings"]) {
+  const patch: Partial<Settings> = {};
+  const defaults = useApp.getInitialState();
+  for (const key of keys)
+    Object.assign(patch, { [key]: settings[key] ?? defaults[key] });
+  if (!settings.language && settings.zh !== undefined)
+    patch.language = settings.zh ? "zh" : "en";
+  if (settings.detail === "text-only") patch.detail = "quiet";
+  const syncedRevision = settings.revision ?? 0;
+  versions.set("settings", syncedRevision);
+  return { ...patch, syncedRevision };
+}
+
 let since = 0;
 export async function watchAgents(signal: AbortSignal) {
   let cursor = "";
@@ -264,19 +322,30 @@ export async function watchAgents(signal: AbortSignal) {
     try {
       const batch = await api<{
         version: string;
+        settings: Workspace["settings"] | null;
+        messages: PendingMessage[];
         agents: Versioned<Session>[];
         names: Record<string, string>;
         since: number;
         lastModel: ModelChoice | null;
-      } | null>(`agents?since=${since}${cursor}`, { signal });
+      } | null>(
+        `agents?since=${since}&settings=${versions.get("settings") ?? 0}${cursor}`,
+        { signal },
+      );
       if (!batch) continue;
       since = batch.since;
       cursor = `&after=${batch.version}`;
+      if (batch.settings) {
+        await flush();
+        if ((batch.settings.revision ?? 0) > (versions.get("settings") ?? 0))
+          update(serverSettings(batch.settings));
+      }
       const roots = useApp.getState().sessions.filter((s) => !s.parent);
       const ids = new Set(roots.map((s) => s.id));
       const agents = batch.agents.filter((s) => ids.has(s.root!));
       const local = new Map(useApp.getState().sessions.map((s) => [s.id, s]));
       update({
+        messages: batch.messages,
         lastModel: batch.lastModel ?? undefined,
         sessions: [
           ...roots.map((s) =>
@@ -331,15 +400,10 @@ export async function loadWorkspace() {
     const workspace = await api<Workspace>("workspace");
     const { settings, sessions, lastModel } = workspace;
     since = workspace.since;
-    const patch: Partial<Settings> = {};
-    for (const key of keys)
-      if (key in settings) Object.assign(patch, { [key]: settings[key] });
-    if (settings.detail === "text-only") patch.detail = "quiet";
-    if (settings.revision) versions.set("settings", settings.revision);
     for (const s of sessions) versions.set(`sessions/${s.id}`, s.revision);
     const last = sessionStorage.getItem("active");
     update({
-      ...patch,
+      ...serverSettings(settings),
       lastModel: lastModel ?? undefined,
       status: "ready",
       sessions,
@@ -382,10 +446,13 @@ function persist(path: string, data?: object) {
   });
 }
 useApp.subscribe((state, prev) => {
+  if (state.language !== prev.language)
+    void i18n.changeLanguage(state.language);
   if (state.status !== "ready") return;
   if (state.active !== prev.active)
     sessionStorage.setItem("active", state.active);
-  if (prev.status !== "ready") return;
+  if (prev.status !== "ready" || state.syncedRevision !== prev.syncedRevision)
+    return;
   if (keys.some((key) => state[key] !== prev[key])) {
     persist(
       "settings",

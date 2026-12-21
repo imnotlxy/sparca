@@ -34,7 +34,7 @@ export function Pair() {
         } catch (e) {
           setError(
             e instanceof ApiError && e.status === 401
-              ? t("Invalid or expired pairing code", "配对码无效或已过期")
+              ? t("clients.invalidOrExpiredPairingCode")
               : String(e),
           );
           setBusy(false);
@@ -42,11 +42,11 @@ export function Pair() {
       }}
     >
       <label>
-        {t("Client name", "客户端名称")}
+        {t("clients.clientName")}
         <input name="name" required pattern=".*\S.*" autoComplete="off" />
       </label>
       <label>
-        {t("Pairing code", "配对码")}
+        {t("clients.pairingCode")}
         <input
           name="code"
           required
@@ -55,14 +55,9 @@ export function Pair() {
           autoCapitalize="none"
         />
       </label>
-      <small>
-        {t(
-          "Run sparca pair on the server or open Settings → Clients on a paired device.",
-          "在服务器运行 sparca pair，或在已配对设备上打开设置 → 客户端。",
-        )}
-      </small>
+      <small>{t("clients.pairingHelp")}</small>
       {error && <p role="alert">{error}</p>}
-      <Button disabled={busy}>{t("Pair this client", "配对此客户端")}</Button>
+      <Button disabled={busy}>{t("clients.pairThisClient")}</Button>
     </form>
   );
 }
@@ -106,11 +101,11 @@ export function Clients() {
   return (
     <div className="stack">
       <div className="row flex-wrap">
-        <h2 className="grow">{t("Clients", "客户端")}</h2>
+        <h2 className="grow">{t("common.clients")}</h2>
         <Button
           variant="ghost"
           size="icon-sm"
-          title={t("Refresh", "刷新")}
+          title={t("common.refresh")}
           onClick={refresh}
         >
           <RefreshCw />
@@ -131,7 +126,7 @@ export function Clients() {
           }}
         >
           <Plus />
-          {t("Generate pairing code", "生成配对码")}
+          {t("clients.generatePairingCode")}
         </Button>
       </div>
       {code && (
@@ -141,30 +136,20 @@ export function Clients() {
             <Button
               variant="ghost"
               size="icon-sm"
-              title={t("Copy pairing code", "复制配对码")}
+              title={t("clients.copyPairingCode")}
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(code);
                   setCopied(true);
                 } catch {
-                  setError(
-                    t(
-                      "Select the code to copy it manually.",
-                      "请选择配对码手动复制。",
-                    ),
-                  );
+                  setError(t("clients.selectTheCodeToCopyItManually"));
                 }
               }}
             >
               {copied ? <Check /> : <Copy />}
             </Button>
           </div>
-          <small>
-            {t(
-              "Single use. Expires in 5 minutes. Paired clients have full workspace access.",
-              "仅可使用一次，5 分钟内有效。配对后可完全访问工作区。",
-            )}
-          </small>
+          <small>{t("clients.pairingExpiry")}</small>
         </div>
       )}
       {error && <p role="alert">{error}</p>}
@@ -173,26 +158,26 @@ export function Clients() {
           <div className="grow min-w-0">
             <h2>{client.name}</h2>
             <small>
-              {client.current && t("This client · ", "当前客户端 · ")}
-              {t("Paired ", "配对于 ")}
+              {client.current && t("clients.thisClient")}
+              {t("clients.paired")}
               {new Date(client.created * 1000).toLocaleString()}
             </small>
           </div>
           <Button
             variant="ghost"
             size="icon-sm"
-            title={t("Rename", "重命名")}
+            title={t("common.rename")}
             onClick={() =>
               show(
                 <Form
-                  title={t("Rename client", "重命名客户端")}
+                  title={t("clients.renameClient")}
                   onSave={(data) => {
                     close();
                     void edit(client, String(data.get("name")));
                   }}
                 >
                   <label>
-                    {t("Client name", "客户端名称")}
+                    {t("clients.clientName")}
                     <input
                       name="name"
                       required

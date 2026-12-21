@@ -7,11 +7,8 @@ import { useT, useApp, type Repository, type GitRead } from "./store";
 function useGitReadLabels() {
   const t = useT();
   return {
-    attached: t("Public and attached repositories", "公开仓库和已挂载的仓库"),
-    all: t(
-      "All repositories readable by connected accounts",
-      "已连接账号可读的全部仓库",
-    ),
+    attached: t("repositories.publicAndAttachedRepositories"),
+    all: t("repositories.accountRepositories"),
   };
 }
 
@@ -22,7 +19,7 @@ export function GitReadSummary({ value }: { value?: GitRead }) {
   return (
     <small>
       Git · {labels[value ?? global]}
-      {value ? "" : t(" (default)", "（默认）")}
+      {value ? "" : t("repositories.default")}
     </small>
   );
 }
@@ -42,8 +39,8 @@ export function GitReadField({
   return (
     <label>
       {inherit
-        ? t("Git read access", "Git 读取权限")
-        : t("Default Git read access", "默认 Git 读取权限")}
+        ? t("repositories.gitReadAccess")
+        : t("repositories.defaultGitReadAccess")}
       <select
         value={value ?? ""}
         onChange={(e) =>
@@ -52,7 +49,7 @@ export function GitReadField({
       >
         {inherit && (
           <option value="">
-            {t("Use default", "继承默认值")} · {labels[global]}
+            {t("repositories.useDefault")} · {labels[global]}
           </option>
         )}
         {Object.entries(labels).map(([key, label]) => (
@@ -63,14 +60,8 @@ export function GitReadField({
       </select>
       <small>
         {(value ?? global) === "all"
-          ? t(
-              "Includes private repositories not attached to the session.",
-              "包括未挂载到会话的私有仓库。",
-            )
-          : t(
-              "Git credentials are used only for attached repositories.",
-              "仅为已挂载仓库使用 Git 凭据。",
-            )}
+          ? t("repositories.privateAccessHelp")
+          : t("repositories.attachedAccessHelp")}
       </small>
     </label>
   );
@@ -129,30 +120,30 @@ function RepositoryFields({
       /[/\\:\p{Cc}]/u.test(directory) ||
       new TextEncoder().encode(directory).length > 255);
   const problem = duplicate
-    ? t("Branch already attached", "已附加此分支")
+    ? t("repositories.branchAlreadyAttached")
     : occupied
-      ? t("Directory already in use", "目录已被占用")
+      ? t("repositories.directoryAlreadyInUse")
       : invalid
-        ? t("Enter a single directory name", "请输入单个目录名")
+        ? t("repositories.enterASingleDirectoryName")
         : "";
   return (
     <div className="card stack gap-2 p-3">
       {(services.length > 0 || repo.forge) && (
         <select
-          aria-label={t("Git platform", "代码托管")}
+          aria-label={t("repositories.gitPlatform")}
           value={repo.forge || ""}
           onChange={(e) =>
             edit({ forge: e.target.value || undefined, url: "", branch: "" })
           }
         >
-          <option value="">{t("Manual URL", "手动输入地址")}</option>
+          <option value="">{t("repositories.manualUrl")}</option>
           {services.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name} ({s.login})
             </option>
           ))}
           {repo.forge && !services.some((x) => x.id === repo.forge) && (
-            <option value={repo.forge}>{t("Disconnected", "已断开")}</option>
+            <option value={repo.forge}>{t("repositories.disconnected")}</option>
           )}
         </select>
       )}
@@ -161,11 +152,11 @@ function RepositoryFields({
         {repo.forge ? (
           <select
             required
-            aria-label={t("Repository", "仓库")}
+            aria-label={t("common.repository")}
             value={repo.url}
             onChange={(e) => edit({ url: e.target.value, branch: "" })}
           >
-            <option value="">{t("Select repository", "选择仓库")}</option>
+            <option value="">{t("repositories.selectRepository")}</option>
             {repo.url && !selected && (
               <option value={repo.url}>{repo.url}</option>
             )}
@@ -177,7 +168,7 @@ function RepositoryFields({
           </select>
         ) : (
           <input
-            aria-label={t("Repository URL", "仓库地址")}
+            aria-label={t("repositories.repositoryUrl")}
             required
             type="url"
             pattern="https://[^@\s?#]+/[^?#\s]+"
@@ -190,7 +181,7 @@ function RepositoryFields({
           variant="ghost"
           size="icon-sm"
           type="button"
-          title={t("Detach", "移除仓库")}
+          title={t("repositories.detach")}
           onClick={remove}
         >
           <X />
@@ -200,8 +191,8 @@ function RepositoryFields({
         <GitBranch className="muted" />
         <input
           list={id}
-          aria-label={t("Branch", "分支")}
-          placeholder={selected?.branch || t("Default branch", "默认分支")}
+          aria-label={t("common.branch")}
+          placeholder={selected?.branch || t("common.defaultBranch")}
           value={repo.branch}
           onChange={(e) => edit({ branch: e.target.value.trim() })}
         />
@@ -214,8 +205,8 @@ function RepositoryFields({
       <div className="row">
         <Folder className="muted" />
         <input
-          aria-label={t("Checkout directory", "检出目录")}
-          placeholder={t("Automatic (repository name)", "自动（仓库名）")}
+          aria-label={t("repositories.checkoutDirectory")}
+          placeholder={t("repositories.automaticRepositoryName")}
           value={directory}
           ref={(input) => {
             input?.setCustomValidity(problem);
@@ -242,7 +233,7 @@ export function Repositories({
   return (
     <fieldset className="stack">
       <div className="row justify-between">
-        <b className="text-[13px]">{t("Repositories", "仓库")}</b>
+        <b className="text-[13px]">{t("repositories.repositories")}</b>
         <Button
           variant="outline"
           size="sm"
@@ -250,7 +241,7 @@ export function Repositories({
           onClick={() => onChange([...value, { url: "", branch: "" }])}
         >
           <Plus />
-          {t("Attach repository", "附加仓库")}
+          {t("repositories.attachRepository")}
         </Button>
       </div>
       {value.map((repo, i) => {
