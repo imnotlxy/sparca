@@ -15,6 +15,9 @@ import {
   truncateTail,
 } from "@earendil-works/pi-coding-agent";
 
+import { containerStart } from "./container.js";
+export { closeContainers } from "./container.js";
+
 const containerCwd = "/workspace";
 const { detectSupportedImageMimeType } = await import(
   new URL(
@@ -206,22 +209,34 @@ export async function mountInstructions({ container, instructions, skills }) {
   return result.text.trim() !== "legacy";
 }
 
-const podman = (args, options) => spawn("podman", args, options);
+function localStart(cwd) {
+  return ([command, ...args], input, signal) => {
+    const child = spawn(command, args, { cwd, signal });
+    const done = Promise.all([
+      once(child, "close"),
+      pipeline(input, child.stdin),
+    ]).then(([[code]]) => code);
+    child.stdout.on("close", () => {
+      if (!child.stdout.readableEnded) child.kill();
+    });
+    return { stdout: child.stdout, stderr: child.stderr, done };
+  };
+}
+
+const podman = (args, input, signal) =>
+  localStart()(["podman", ...args], input, signal);
 
 export function containerExec(container, variables = [], redact = []) {
-  const prefix = ["exec", "-i", "-w", containerCwd, container];
   return workspaceExec(
     containerCwd,
-    (args, options) => podman([...prefix, ...args], options),
+    containerStart(container, containerCwd),
     variables,
     redact,
   );
 }
 
 export function hostExec(cwd, redact = []) {
-  const start = ([command, ...args], options) =>
-    spawn(command, args, { ...options, cwd });
-  const exec = workspaceExec(cwd, start, [], redact);
+  const exec = workspaceExec(cwd, localStart(cwd), [], redact);
   exec.host = true;
   return exec;
 }
@@ -276,24 +291,17 @@ function workspaceExec(cwd, start, variables, redact) {
     return { exitCode: result.code };
   };
   exec.stream = async function* (path, signal) {
-    const child = start(["cat", path], {
-      signal,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const done = once(child, "close").catch((error) => [null, error]);
+    const child = await start(["cat", path], [], signal);
+    const done = child.done.catch((error) => error);
     const errors = [];
     child.stderr.on("data", (chunk) => errors.push(chunk));
-    try {
-      yield* sanitized(child.stdout, redact);
-      const [code, error] = await done;
-      if (error) throw error;
-      if (code !== 0)
-        throw Error(
-          exec.clean(Buffer.concat(errors).toString()) || `Exit ${code}`,
-        );
-    } finally {
-      if (child.exitCode === null) child.kill();
-    }
+    yield* sanitized(child.stdout, redact);
+    const code = await done;
+    if (code instanceof Error) throw code;
+    if (code !== 0)
+      throw Error(
+        exec.clean(Buffer.concat(errors).toString()) || `Exit ${code}`,
+      );
   };
   return exec;
 }
@@ -347,8 +355,13 @@ async function execute(
   redact = [],
   onData,
 ) {
-  const child = start(args, { signal });
-  const done = once(child, "close");
+  const source =
+    typeof input === "string" || Buffer.isBuffer(input)
+      ? input.length
+        ? [input]
+        : []
+      : input;
+  const child = await start(args, source, signal);
   const chunks = [];
   child.stderr.on("data", (chunk) => chunks.push(chunk));
   const receive = output
@@ -362,15 +375,7 @@ async function execute(
           for await (const chunk of sanitized(source, redact)) onData(chunk);
         })
       : child.stdout.on("data", (chunk) => chunks.push(chunk));
-  const send = pipeline(
-    typeof input === "string" || Buffer.isBuffer(input)
-      ? input.length
-        ? [input]
-        : []
-      : input,
-    child.stdin,
-  );
-  const [[code]] = await Promise.all([done, send, receive]);
+  const [code] = await Promise.all([child.done, receive]);
   const text = redact.reduce(
     (text, secret) => text.replaceAll(secret, "[redacted]"),
     Buffer.concat(chunks).toString(),

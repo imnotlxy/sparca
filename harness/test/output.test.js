@@ -5,7 +5,7 @@ import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
 } from "@earendil-works/pi-coding-agent";
-import { containerExec, tools } from "../src/tools.js";
+import { closeContainers, containerExec, tools } from "../src/tools.js";
 import { forgeTools } from "../src/mcp.js";
 
 test(
@@ -26,6 +26,7 @@ test(
       "infinity",
     );
     t.after(() => podman("rm", "-fvt", "0", container));
+    t.after(closeContainers);
     const secret = "test-value-not-for-the-model";
     const exec = containerExec(
       container,

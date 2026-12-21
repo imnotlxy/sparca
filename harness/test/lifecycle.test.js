@@ -18,9 +18,19 @@ test("Pi keeps independent conversations on one workspace and discovers MCP once
     join(home, "auth.json"),
     JSON.stringify({ [provider]: { type: "api_key", key: "fixture" } }),
   );
-  await writeFile(join(home, "podman"), "#!/bin/sh\ncat >/dev/null\n", {
-    mode: 0o700,
-  });
+  await writeFile(
+    join(home, "podman"),
+    `#!/bin/sh
+if [ "$1" = exec ]; then
+  shift 5
+  exec "$@"
+fi
+cat >/dev/null
+`,
+    {
+      mode: 0o700,
+    },
+  );
   const requests = [];
   const discovery = [];
   const firstPrompt = Promise.withResolvers();

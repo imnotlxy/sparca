@@ -4,7 +4,12 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { containerExec, hostExec, tools } from "../src/tools.js";
+import {
+  closeContainers,
+  containerExec,
+  hostExec,
+  tools,
+} from "../src/tools.js";
 import { projectContext, workspaceSkills } from "../src/context.js";
 
 test("explicit-only skills are available by command without advertising the body", () => {
@@ -64,10 +69,8 @@ test("host tools share a session directory and can maintain files outside it", a
   );
 });
 
-test(
-  "Pi tools operate on container files",
-  { skip: !process.env.TEST_PODMAN },
-  async (t) => {
+function containerTest(name, run) {
+  test(name, { skip: !process.env.TEST_PODMAN }, async (t) => {
     const podman = (...args) =>
       execFileSync("podman", args, { encoding: "utf8" });
     const container = podman(
@@ -81,7 +84,67 @@ test(
       "sleep",
       "infinity",
     ).trim();
-    t.after(() => podman("rm", "-fvt", "0", container));
+    t.after(() => {
+      closeContainers();
+      podman("rm", "-fvt", "0", container);
+    });
+    await run(container, podman);
+  });
+}
+
+containerTest(
+  "channels reuse processes, isolate concurrent requests and recover after disconnection",
+  async (container) => {
+    const exec = containerExec(container);
+    const group = async () =>
+      (
+        await exec([
+          "sh",
+          "-c",
+          "read pid comm state parent group rest < /proc/self/stat; echo $group",
+        ])
+      ).text;
+    const first = await group();
+    const bytes = Buffer.from(
+      Array.from({ length: 300000 }, (_, i) => i % 256),
+    );
+    const name = "/workspace/space ' \\ \nfile\n";
+    assert.equal(
+      (await exec(["sh", "-c", 'cat > "$1"', "write", name], bytes)).code,
+      0,
+    );
+    assert.deepEqual(await exec.bytes(["cat", name]), bytes);
+    assert.equal(await group(), first);
+    const controller = new AbortController();
+    const started = Promise.withResolvers();
+    const pending = exec.shell("echo ready; sleep 60", {
+      signal: controller.signal,
+      env: {},
+      onData: started.resolve,
+    });
+    await started.promise;
+    assert.notEqual(await group(), first);
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.deepEqual(await exec(["sh", "-c", "printf err >&2; exit 17"]), {
+      code: 17,
+      text: "err",
+    });
+    await assert.rejects(
+      exec([
+        "sh",
+        "-c",
+        'read pid comm state parent group rest < /proc/self/stat; echo once >> attempts; kill -KILL "$group"',
+      ]),
+      /channel closed/,
+    );
+    assert.equal((await exec(["cat", "attempts"])).text, "once\n");
+  },
+);
+
+containerTest(
+  "Pi tools operate on container files",
+  async (container, podman) => {
     const secret = "test-secret";
     const exec = containerExec(container, [], [secret]);
     const all = tools(exec);
