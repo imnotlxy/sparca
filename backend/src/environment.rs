@@ -74,7 +74,7 @@ fn obsolete(app: &App, db: &Connection) -> Result<Vec<(String, Value)>> {
                 testing.insert(name.clone());
             }
             drafts.insert(name);
-        } else {
+        } else if env["id"] != "host" {
             retain(&env);
         }
     }
@@ -140,6 +140,9 @@ pub fn digest(value: &Value) -> String {
 }
 
 pub fn validate(env: &mut Value) -> Result<()> {
+    if env["id"] == "host" {
+        return Err(Error::invalid("Host is a built-in environment"));
+    }
     if !env["id"].is_string() || !env["runner"].is_string() {
         return Err(Error::invalid("Missing environment or device"));
     }
@@ -207,7 +210,23 @@ pub fn inherit_repositories(env: &mut Value, session: &Value) {
     }
 }
 
+pub fn validate_host(session: &Value) -> Result<()> {
+    if session.get("draft").is_some()
+        || session["repositories"] != json!([])
+        || session.get("branches").is_some_and(|v| v != &json!({}))
+    {
+        return Err(Error::invalid(
+            "Host sessions cannot use drafts or repositories",
+        ));
+    }
+    Ok(())
+}
+
 pub fn pin(session: &Value, settings: &Value) -> Result<Value> {
+    if session["env"] == "host" {
+        validate_host(session)?;
+        return Ok(json!({"id":"host","repositories":[]}));
+    }
     let mut env = if let Some(draft) = session.get("draft") {
         let mut env = draft.clone();
         env["draft"] = json!(true);

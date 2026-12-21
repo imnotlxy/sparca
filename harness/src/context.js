@@ -2,10 +2,9 @@ import {
   parseFrontmatter,
   formatSkillsForPrompt,
 } from "@earendil-works/pi-coding-agent";
-import { cwd } from "./tools.js";
 
 export async function projectContext(exec, repositories) {
-  const roots = [cwd, ...repositories];
+  const roots = [exec.cwd, ...repositories];
   const result = await exec([
     "sh",
     "-ec",

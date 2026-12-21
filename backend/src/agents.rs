@@ -18,6 +18,8 @@ pub struct Cursor {
     after: Option<Uuid>,
     #[serde(default)]
     since: i64,
+    #[serde(default)]
+    settings: i64,
 }
 
 pub fn last_model(db: &Connection) -> Result<Option<Value>> {
@@ -50,7 +52,9 @@ pub async fn list(
              WHERE seq>?1 AND data->>'type'='session_name'",
             [cursor.since], |r|Ok((r.get(0)?,r.get(1)?)),
         )?;
-        Ok(Json(json!({"version":version,"agents":children(db)?,"names":names,"since":since,"lastModel":last_model(db)?})))
+        let messages:Value = db.query_row("SELECT json_group_array(json_set(prompt,'$.session',session) ORDER BY prompt->>'mode'='steer' DESC,rowid) FROM steering WHERE prompt->>'mode' IS NOT NULL",[],|r|r.get(0))?;
+        let settings:Option<Value>=db.query_row("SELECT data FROM settings WHERE id=1 AND data->>'revision'>?",[cursor.settings],|r|r.get(0)).optional()?;
+        Ok(Json(json!({"version":version,"settings":settings,"messages":messages,"agents":children(db)?,"names":names,"since":since,"lastModel":last_model(db)?})))
     })
         .await
 }

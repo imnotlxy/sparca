@@ -4,6 +4,7 @@ use axum::{
     http::Request,
 };
 use tempfile::tempdir;
+mod prompt_changes;
 use tower::ServiceExt;
 
 #[test]
@@ -289,6 +290,34 @@ async fn environment_trial_and_cache_lifecycle() {
 }
 
 #[tokio::test]
+async fn host_is_builtin_and_cannot_attach_repositories_or_use_drafts() {
+    let dir = tempdir().unwrap();
+    let app = test_app(dir.path());
+    let http = router(app);
+    let route = format!("sessions/{}", Uuid::new_v4());
+    let session = json!({"name":"Maintenance","env":"host","repositories":[]});
+    let repositories = json!([{"url":"https://example.org/team/repo.git"}]);
+    let mut env = default_environment();
+    env["id"] = json!("host");
+    request(&http, "PUT", "settings", json!({"envs":[env]}), 400).await;
+    for (key, value) in [
+        ("draft", default_environment()),
+        ("repositories", repositories),
+        ("branches", json!({"repo":"main"})),
+    ] {
+        let mut invalid = session.clone();
+        invalid[key] = value;
+        request(&http, "PUT", &route, invalid.clone(), 400).await;
+        assert!(environment::pin(&invalid, &json!({})).is_err());
+    }
+    request(&http, "PUT", &route, session.clone(), 200).await;
+    let pinned = environment::pin(&session, &json!({})).unwrap();
+    assert_eq!(pinned["id"], "host");
+    assert_eq!(pinned["repositories"], json!([]));
+    assert!(pinned.get("image").is_none());
+}
+
+#[tokio::test]
 async fn environments_own_checkout_directories() {
     let dir = tempdir().unwrap();
     let app = test_app(dir.path());
@@ -516,7 +545,7 @@ async fn forge_review_survives_restart_and_queues_feedback_once() {
         200,
     )
     .await;
-    let settings = json!({"services":[{"kind":"forge","id":"test","endpoint":"https://example.org","login":"agent","permissions":{"create_issue":"deny","push":"allow"},"overrides":{"owner/project":{"create_issue":"ask"}}}]});
+    let settings = json!({"services":[{"kind":"forge","id":"test","endpoint":"https://example.org","login":"agent","permissions":{"create_issue":"ask","push":"allow"},"environmentPermissions":{"default":{"create_issue":"deny"}},"overrides":{"owner/project":{"create_issue":"ask"}}}]});
     let mut saved = request(&http, "PUT", "settings", settings, 200).await;
     app.db(|db| {
         db.execute(
@@ -573,6 +602,43 @@ async fn forge_review_survives_restart_and_queues_feedback_once() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn layers_combine_only_the_current_environments_tools_and_instructions() {
+    let dir = tempdir().unwrap();
+    let app = test_app(dir.path());
+    let http = router(app.clone());
+    let settings = json!({
+        "envs":[{"id":"a"},{"id":"b"}],
+        "instructions":"all",
+        "layers":{"a":{"instructions":"specific"}},
+        "services":[
+            {"kind":"skill","name":"common","endpoint":"global"},
+            {"kind":"skill","name":"local","env":"b","endpoint":"other"},
+            {"kind":"skill","name":"local","env":"a","endpoint":"selected"},
+            {"kind":"mcp","enabled":true,"endpoint":"https://global.org"},
+            {"kind":"mcp","env":"a","enabled":true,"endpoint":"https://selected.org"},
+            {"kind":"mcp","env":"b","enabled":true,"endpoint":"https://other.org"}
+        ]
+    });
+    let mut saved = request(&http, "PUT", "settings", settings, 200).await;
+    let a = layers::resolve(saved.clone(), "a");
+    assert_eq!(a["instructions"], "all\n\nspecific");
+    assert_eq!(a["services"][0]["endpoint"], "global");
+    assert_eq!(a["services"][1]["endpoint"], "selected");
+    assert_eq!(a["services"].as_array().unwrap().len(), 4);
+    let mcp = app.db(move |db| secrets::mcp(db, &a)).await.unwrap();
+    assert_eq!(mcp[0]["endpoint"], "https://global.org");
+    assert_eq!(mcp[1]["endpoint"], "https://selected.org");
+    assert_eq!(layers::resolve(saved.clone(), "b")["instructions"], "all");
+    saved["services"][0]["name"] = json!("local");
+    let mut saved = request(&http, "PUT", "settings", saved, 200).await;
+    let a = layers::resolve(saved.clone(), "a");
+    assert_eq!(a["services"][0]["endpoint"], "selected");
+    assert_eq!(a["services"].as_array().unwrap().len(), 3);
+    saved["services"][0]["env"] = json!("a");
+    request(&http, "PUT", "settings", saved, 400).await;
 }
 
 #[tokio::test]
@@ -990,6 +1056,98 @@ async fn generated_titles_survive_pending_edits_and_respect_manual_names() {
     assert_eq!(
         request(&http, "GET", "workspace", Value::Null, 200).await["sessions"][0]["name"],
         "My title"
+    );
+}
+
+#[tokio::test]
+async fn pending_messages_are_editable_until_claimed_and_steer_before_followups() {
+    let dir = tempdir().unwrap();
+    let app = test_app(dir.path());
+    let http = router(app.clone());
+    let id = Uuid::new_v4();
+    let run = Uuid::new_v4();
+    let base = format!("sessions/{id}");
+    request(
+        &http,
+        "PUT",
+        &base,
+        json!({"name":"test","env":"default","repositories":[]}),
+        200,
+    )
+    .await;
+    app.start(
+        id,
+        run,
+        json!({"type":"user","text":"first","model":"active","level":"high"}),
+    )
+    .await
+    .unwrap();
+    let queue = Uuid::new_v4();
+    let steer = Uuid::new_v4();
+    let removed = Uuid::new_v4();
+    let send = async |key: Uuid, mode: &str| {
+        request(
+            &http,
+            "PUT",
+            &format!("{base}/runs/{key}"),
+            json!({"text":"original","model":"next","level":"low","mode":mode}),
+            200,
+        )
+        .await
+    };
+    send(queue, "queue").await;
+    send(steer, "steer").await;
+    send(removed, "steer").await;
+    request(
+        &http,
+        "DELETE",
+        &format!("{base}/pending/{removed}"),
+        Value::Null,
+        200,
+    )
+    .await;
+    let path = format!("{base}/pending/{steer}");
+    request(&http, "PATCH", &path, json!({"text":"  "}), 400).await;
+    request(&http, "PATCH", &path, json!({"text":"edited"}), 200).await;
+    let pending = request(&http, "GET", "agents", Value::Null, 200).await["messages"].clone();
+    assert_eq!(pending.as_array().unwrap().len(), 2);
+    assert_eq!(pending[0]["text"], "edited");
+    let message = runs::take_steer(&app, id, run).await.unwrap();
+    assert_eq!(message["text"], "edited");
+    assert_eq!(message["model"], "active");
+    assert_eq!(message["level"], "high");
+    send(steer, "steer").await;
+    request(&http, "DELETE", &path, Value::Null, 409).await;
+    assert_eq!(runs::take_steer(&app, id, run).await.unwrap(), Value::Null);
+    let events = request(&http, "GET", &format!("{base}/events"), Value::Null, 200).await;
+    assert_eq!(events[1]["run"], run.to_string());
+    assert_eq!(events[1]["text"], "edited");
+    app.finish(run, "done", None).await.unwrap();
+    let prompt = app
+        .db(move |db| {
+            Ok(db.query_row(
+                "SELECT prompt FROM steering WHERE id=?",
+                [queue.to_string()],
+                |r| r.get::<_, Value>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    request(
+        &http,
+        "PATCH",
+        &format!("{base}/pending/{queue}"),
+        json!({"text":"later"}),
+        200,
+    )
+    .await;
+    assert!(!app.start(id, queue, prompt.clone()).await.unwrap());
+    let mut edited = prompt;
+    edited["text"] = json!("later");
+    assert!(app.start(id, queue, edited).await.unwrap());
+    assert_eq!(
+        request(&http, "GET", "agents", Value::Null, 200).await["messages"],
+        json!([])
     );
 }
 

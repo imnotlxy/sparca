@@ -15,7 +15,7 @@ import {
   truncateTail,
 } from "@earendil-works/pi-coding-agent";
 
-export const cwd = "/workspace";
+const containerCwd = "/workspace";
 const { detectSupportedImageMimeType } = await import(
   new URL(
     "./utils/mime.js",
@@ -50,6 +50,64 @@ async function textResult(exec, text, details = {}, isError = false) {
   };
 }
 
+export function promptTools(call, exec) {
+  const scope = Type.Union([
+    Type.Literal("global"),
+    Type.Literal("environment"),
+  ]);
+  const service = {
+    name: Type.String({ minLength: 1 }),
+    operation: Type.Union([Type.Literal("save"), Type.Literal("delete")]),
+  };
+  const tool = (name, description, fields) => ({
+    name,
+    label: name,
+    description,
+    parameters: Type.Object(
+      { scope, ...fields },
+      { additionalProperties: false },
+    ),
+    async execute(_, args) {
+      const { data, error } = await call("prompt", name, args);
+      return textResult(
+        exec,
+        error || JSON.stringify(data),
+        {
+          review: data?.status === "pending",
+          title: name.replaceAll("_", " "),
+        },
+        !!error,
+      );
+    },
+  });
+  return [
+    tool(
+      "read_configuration",
+      "Read AGENTS.md, skills and MCP servers at one scope, without credentials.",
+      {},
+    ),
+    tool(
+      "edit_instructions",
+      "Replace AGENTS.md at the selected scope. Preserve unrelated instructions. Changes may require approval; do not resubmit pending requests.",
+      { content: Type.String() },
+    ),
+    tool(
+      "manage_skill",
+      "Save or delete a skill by name at one scope. Supply full SKILL.md content when saving.",
+      { ...service, content: Type.Optional(Type.String()) },
+    ),
+    tool(
+      "manage_mcp",
+      "Save or delete an MCP server by name at one scope. Supply an HTTP(S) endpoint when saving. Never include credentials. Changing the endpoint removes saved credentials.",
+      {
+        ...service,
+        endpoint: Type.Optional(Type.String()),
+        enabled: Type.Optional(Type.Boolean()),
+      },
+    ),
+  ];
+}
+
 export function agentTools(call, exec) {
   const text = Type.String({ minLength: 1 });
   const tool = (name, description, fields) => ({
@@ -76,7 +134,7 @@ export function agentTools(call, exec) {
   return [
     tool(
       "delegate_task",
-      "Start a child asynchronously. Give it a short name and a self-contained task. Only the task is sent; the child shares /workspace. Its result will wake you.",
+      "Start a child asynchronously. Give it a short name and a self-contained task. Only the task is sent; the child shares the workspace. Its result will wake you.",
       { name: text, task: text },
     ),
     tool(
@@ -112,7 +170,8 @@ export async function mountInstructions({ container, instructions, skills }) {
     )
   )
     throw Error("Invalid skill name");
-  const result = await executePodman(
+  const result = await execute(
+    podman,
     [
       "run",
       "--privileged",
@@ -147,16 +206,37 @@ export async function mountInstructions({ container, instructions, skills }) {
   return result.text.trim() !== "legacy";
 }
 
+const podman = (args, options) => spawn("podman", args, options);
+
 export function containerExec(container, variables = [], redact = []) {
-  const prefix = ["exec", "-i", "-w", cwd, container];
+  const prefix = ["exec", "-i", "-w", containerCwd, container];
+  return workspaceExec(
+    containerCwd,
+    (args, options) => podman([...prefix, ...args], options),
+    variables,
+    redact,
+  );
+}
+
+export function hostExec(cwd, redact = []) {
+  const start = ([command, ...args], options) =>
+    spawn(command, args, { ...options, cwd });
+  const exec = workspaceExec(cwd, start, [], redact);
+  exec.host = true;
+  return exec;
+}
+
+function workspaceExec(cwd, start, variables, redact) {
   const exec = (args, input = "", signal, output) =>
-    executePodman([...prefix, ...args], input, signal, output, redact);
+    execute(start, args, input, signal, output, redact);
+  exec.cwd = cwd;
   exec.clean = (text) =>
     redact.reduce((s, key) => s.replaceAll(key, "[redacted]"), text);
   exec.bytes = async (args, { sanitize = false } = {}) => {
     const chunks = [];
-    const { code, text } = await executePodman(
-      [...prefix, ...args],
+    const { code, text } = await execute(
+      start,
+      args,
       "",
       undefined,
       undefined,
@@ -183,8 +263,9 @@ export function containerExec(container, variables = [], redact = []) {
       "environment",
       ...variables.map((c) => c.key),
     ];
-    const result = await executePodman(
-      [...prefix, ...args],
+    const result = await execute(
+      start,
+      args,
       input,
       signal,
       undefined,
@@ -195,7 +276,7 @@ export function containerExec(container, variables = [], redact = []) {
     return { exitCode: result.code };
   };
   exec.stream = async function* (path, signal) {
-    const child = spawn("podman", [...prefix, "cat", path], {
+    const child = start(["cat", path], {
       signal,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -257,8 +338,16 @@ async function* sanitized(source, redact, binary = false) {
   yield* consume(tail.length);
 }
 
-async function executePodman(args, input, signal, output, redact = [], onData) {
-  const child = spawn("podman", args, { signal });
+async function execute(
+  start,
+  args,
+  input,
+  signal,
+  output,
+  redact = [],
+  onData,
+) {
+  const child = start(args, { signal });
   const done = once(child, "close");
   const chunks = [];
   child.stderr.on("data", (chunk) => chunks.push(chunk));
@@ -274,7 +363,11 @@ async function executePodman(args, input, signal, output, redact = [], onData) {
         })
       : child.stdout.on("data", (chunk) => chunks.push(chunk));
   const send = pipeline(
-    typeof input === "string" || Buffer.isBuffer(input) ? [input] : input,
+    typeof input === "string" || Buffer.isBuffer(input)
+      ? input.length
+        ? [input]
+        : []
+      : input,
     child.stdin,
   );
   const [[code]] = await Promise.all([done, send, receive]);
@@ -286,7 +379,7 @@ async function executePodman(args, input, signal, output, redact = [], onData) {
 }
 
 function shellTool(exec) {
-  const shell = createBashToolDefinition(cwd, {
+  const shell = createBashToolDefinition(exec.cwd, {
     operations: { exec: (command, _, options) => exec.shell(command, options) },
   });
   return {
@@ -328,6 +421,7 @@ function shellTool(exec) {
 }
 
 function fileTools(exec) {
+  const { cwd } = exec;
   const checked = async (args, input) => {
     const { code, text } = await exec(args, input);
     if (code !== 0) throw Error(text || `Exit ${code}`);
@@ -474,10 +568,12 @@ export function tools(exec, transfer, trial) {
       : []),
     tool(
       "workspace_export",
-      "Attach a file from /workspace or /cache to the reply for download.",
+      exec.host
+        ? "Attach a host file to the reply for download."
+        : "Attach a file from /workspace or /cache to the reply for download.",
       { path },
       async ({ path }, signal) => {
-        const target = resolve(cwd, path);
+        const target = resolve(exec.cwd, path);
         const id = randomUUID();
         await mkdir(transfer, { recursive: true });
         const output = resolve(transfer, id);
@@ -486,7 +582,9 @@ export function tools(exec, transfer, trial) {
             [
               "sh",
               "-ec",
-              'file=$(readlink -f "$1"); case "$file" in /workspace/*|/cache/*) test -f "$file" && cat "$file";; *) exit 1;; esac',
+              exec.host
+                ? 'test -f "$1" && cat "$1"'
+                : 'file=$(readlink -f "$1"); case "$file" in /workspace/*|/cache/*) test -f "$file" && cat "$file";; *) exit 1;; esac',
               "export",
               target,
             ],
