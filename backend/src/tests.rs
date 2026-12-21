@@ -1152,6 +1152,61 @@ async fn pending_messages_are_editable_until_claimed_and_steer_before_followups(
 }
 
 #[tokio::test]
+async fn a_partial_history_page_includes_exports_since_the_last_user_message() {
+    let dir = tempdir().unwrap();
+    let app = test_app(dir.path());
+    let http = router(app.clone());
+    let id = Uuid::new_v4();
+    let run = Uuid::new_v4();
+    let path = format!("sessions/{id}");
+    request(
+        &http,
+        "PUT",
+        &path,
+        json!({"name":"test","env":"default","repositories":[]}),
+        200,
+    )
+    .await;
+    let prompt = json!({"type":"user","text":"start","model":"test","files":[{"id":"upload"}]});
+    app.start(id, run, prompt.clone()).await.unwrap();
+    let export = |id: &str| json!({"type":"result","name":"workspace_export","files":[{"id":id,"name":"report.pdf"}]});
+    app.append(run, export("old")).await.unwrap();
+    app.append(run, prompt).await.unwrap();
+    app.append(run, export("first")).await.unwrap();
+    app.append(run, export("second")).await.unwrap();
+    app.db(move |db| {
+        db.execute(
+            "INSERT INTO events(session,run,data) SELECT ?,?,? FROM json_each(?)",
+            params![
+                id.to_string(),
+                run.to_string(),
+                json!({"type":"delta","text":"more"}),
+                json!(vec![0; 100])
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let page = request(&http, "GET", &format!("{path}/events"), Value::Null, 200).await;
+    assert_eq!(
+        page[0]["priorFiles"],
+        json!([{"id":"first","name":"report.pdf"},{"id":"second","name":"report.pdf"}])
+    );
+    assert!(page[1].get("priorFiles").is_none());
+    let after = page[0]["seq"].as_i64().unwrap() - 1;
+    let tail = request(
+        &http,
+        "GET",
+        &format!("{path}/events?after={after}"),
+        Value::Null,
+        200,
+    )
+    .await;
+    assert!(tail[0].get("priorFiles").is_none());
+}
+
+#[tokio::test]
 async fn replay_is_ordered_idempotent_and_stops_at_terminal_event() {
     let dir = tempdir().unwrap();
     let app = test_app(dir.path());

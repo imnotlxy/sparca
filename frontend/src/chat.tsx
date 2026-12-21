@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import type { Root } from "mdast";
-import { parseMessage } from "./markdown";
+import { parseMessage, type Message } from "./markdown";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {
   ArrowUp,
@@ -21,7 +21,6 @@ import {
   Paperclip,
   Pencil,
   ListPlus,
-  Download,
   X,
   Square,
   Terminal,
@@ -45,74 +44,16 @@ import {
 } from "./store";
 import { useModels, thinkingLevel } from "./models";
 import { modelIcon } from "./model-icon";
-import { api, fetchApi } from "./api";
-import { useTimeline, type Entry } from "./timeline";
-import { expanded, type Group } from "./activity";
+import { api } from "./api";
+import {
+  Attachments,
+  InlineFiles,
+  components,
+  messageUrl,
+} from "./attachments";
+import { useTimeline } from "./timeline";
+import { expanded, type Group, type Answer, type Entry } from "./activity";
 import { money } from "./insights";
-
-function Attachment({ file }: { file: { id: string; name: string } }) {
-  const session = useApp((s) => s.active);
-  const [url, setUrl] = useState<string>();
-  const [download, setDownload] = useState(false);
-  const [error, setError] = useState("");
-  const ext = file.name.split(".").at(-1)?.toLowerCase() || "";
-  const mime = ["png", "jpg", "jpeg", "gif", "webp", "avif"].includes(ext)
-    ? `image/${ext === "jpg" ? "jpeg" : ext}`
-    : ["mp4", "webm", "mov"].includes(ext)
-      ? `video/${ext === "mov" ? "quicktime" : ext}`
-      : "application/octet-stream";
-  useEffect(() => {
-    if (!download && mime === "application/octet-stream") return;
-    const abort = new AbortController();
-    let href: string;
-    setError("");
-    setUrl(undefined);
-    fetchApi(`sessions/${session}/files/${file.id}`, { signal: abort.signal })
-      .then((r) => r.blob())
-      .then((blob) => {
-        if (abort.signal.aborted) return;
-        href = URL.createObjectURL(blob.slice(0, blob.size, mime));
-        setUrl(href);
-        if (download) {
-          const link = document.createElement("a");
-          link.href = href;
-          link.download = file.name;
-          link.click();
-        }
-      })
-      .catch((e) => {
-        if (!abort.signal.aborted) {
-          setDownload(false);
-          setError(String(e));
-        }
-      });
-    return () => {
-      abort.abort();
-      if (href) URL.revokeObjectURL(href);
-    };
-  }, [session, file.id, file.name, mime, download]);
-  return (
-    <div className="attachment">
-      {url && mime.startsWith("image/") && <img src={url} alt={file.name} />}
-      {url && mime.startsWith("video/") && <video src={url} controls />}
-      <a
-        href={url ?? "#"}
-        download={file.name}
-        className="row"
-        onClick={(e) => {
-          if (!url) {
-            e.preventDefault();
-            setDownload(true);
-          }
-        }}
-      >
-        <Download />
-        {file.name}
-      </a>
-      {error}
-    </div>
-  );
-}
 
 function Review({ session, entry }: { session: Session; entry: Entry }) {
   const t = useT();
@@ -209,11 +150,18 @@ function Proposal({ entry }: { entry: Entry }) {
   );
 }
 const MarkdownPart = memo(function MarkdownPart({ tree }: { tree: Root }) {
-  return <Markdown remarkPlugins={[() => () => tree]} />;
+  return (
+    <Markdown
+      components={components}
+      urlTransform={messageUrl}
+      remarkPlugins={[() => () => tree]}
+    />
+  );
 });
 
-function MessageBody({ text }: { text: string }) {
-  const [message, setMessage] = useState(() => parseMessage(text));
+function MessageBody({ text, parsed }: { text: string; parsed?: Message }) {
+  const [local, setMessage] = useState(() => parsed ?? parseMessage(text));
+  const message = parsed ?? local;
   if (message.text !== text) {
     setMessage(parseMessage(text, message));
     return null;
@@ -350,7 +298,7 @@ function ModelHeader({ id, name }: { id: string; name?: string }) {
   );
 }
 
-const Bubble = memo(function Bubble({ entry: e }: { entry: Entry }) {
+const Bubble = memo(function Bubble({ entry: e }: { entry: Answer }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   if (e.sender || (e.agentId && e.summary)) return <AgentCard entry={e} />;
@@ -368,9 +316,6 @@ const Bubble = memo(function Bubble({ entry: e }: { entry: Entry }) {
       <>
         <Tool entry={e} />
         {e.proposal && <Proposal entry={e} />}
-        {e.files?.map((file) => (
-          <Attachment key={file.id} file={file} />
-        ))}
       </>
     );
   }
@@ -378,11 +323,12 @@ const Bubble = memo(function Bubble({ entry: e }: { entry: Entry }) {
   return (
     <div className={user ? "user bubble" : "bubble"}>
       <div className="markdown">
-        <MessageBody text={e.text} />
-        {e.files?.map((file) => (
-          <Attachment key={file.id} file={file} />
-        ))}
+        <InlineFiles value={e.inline}>
+          <MessageBody text={e.text} parsed={e.message} />
+        </InlineFiles>
+        {user && <Attachments files={e.files} />}
       </div>
+      <Attachments files={e.footer} />
       {e.text && (
         <Button
           className="muted"
@@ -869,7 +815,9 @@ export default function Chat({
                     name={catalog.byId.get(entry.header)?.name}
                   />
                 )}
-                {entry.type === "group" ? (
+                {entry.type === "attachments" ? (
+                  <Attachments files={entry.footer} />
+                ) : entry.type === "group" ? (
                   <ActivityGroup group={entry} running={running} />
                 ) : (
                   <Bubble entry={entry} />

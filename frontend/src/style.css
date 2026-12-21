@@ -493,13 +493,82 @@
     background: light-dark(#fff0ee, #422627);
     color: light-dark(#a44940, #ffc2bb);
   }
-  .attachment {
-    max-width: 360px;
+  .attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-block: 8px;
   }
-  .attachment :is(video, img) {
+  .attachment {
+    display: block;
+    width: min(100%, 360px);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .markdown .attachment {
+    margin-block: 10px;
+  }
+  .attachment a {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--soft);
+    text-decoration: none;
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .attachment a:hover {
+    background: var(--tint);
+  }
+  .attachment a svg:first-child {
+    width: 22px;
+    height: 22px;
+    color: var(--ink);
+  }
+  .inline-file a {
+    text-underline-offset: 3px;
+  }
+  .inline-file svg {
+    display: inline;
+    margin-left: 4px;
+    vertical-align: text-bottom;
+  }
+  .attachment.file-preview {
+    width: fit-content;
+    max-width: 100%;
+  }
+  .file-preview :is(video, img) {
     border-radius: 10px;
-    max-height: 300px;
-    margin-bottom: 6px;
+    max-width: 100%;
+  }
+  .file-preview a {
+    width: fit-content;
+    max-width: 100%;
+    border: 0;
+    padding: 6px 0;
+    font-size: 13px;
+    background: none;
+    color: var(--muted);
+    gap: 6px;
+  }
+  .file-preview a:hover {
+    color: var(--ink);
+    background: none;
+  }
+  .file-preview b {
+    font-weight: 400;
+  }
+  .file-preview a span {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .file-preview small {
+    white-space: nowrap;
   }
   .dock {
     padding-top: 10px;

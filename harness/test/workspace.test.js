@@ -55,7 +55,9 @@ test("host tools share a session directory and can maintain files outside it", a
   assert.equal((await run("read", { path })).content[0].text, "[redacted]: on");
   await assert.rejects(run("export", { path }), /credential/);
   await run("write", { path, content: "ready" });
-  const { details } = await run("export", { path });
+  const { details, content } = await run("export", { path });
+  assert.equal(details.files[0].size, 5);
+  assert.ok(content[0].text.includes("attachment:" + details.files[0].id));
   assert.equal(
     await readFile(join(transfer, details.files[0].id), "utf8"),
     "ready",
