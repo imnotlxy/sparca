@@ -71,9 +71,10 @@ function connect(container, cwd, pool) {
     "-w",
     cwd,
     container,
-    "setsid",
     "sh",
     "-c",
+    'setsid sh -c "$1"; exit $?',
+    "channel",
     worker,
   ]);
   proc.once("close", () => pool.delete(proc));
