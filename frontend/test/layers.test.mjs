@@ -18,6 +18,7 @@ const {
   flush,
   saveLayer,
   removeEnvironment,
+  newSessionEnvironment,
   watchAgents,
 } = (await runnerImport("../src/store.ts", { root: import.meta.dirname }))
   .module;
@@ -41,6 +42,21 @@ test("new sessions resolve model and thinking level together without changing ol
     [lastModel, defaultModel, defaultModel, local],
   );
   assert.equal(writes.at(-2).layers.a.instructions, "local");
+});
+
+test("new sessions start from the environment chosen for the latest session that can still be chosen", () => {
+  const envs = [{ id: "a" }, { id: "b" }];
+  const choice = (sessions) => newSessionEnvironment({ envs, sessions });
+  assert.equal(choice([]), "a");
+  assert.equal(newSessionEnvironment({ envs: [], sessions: [] }), "new");
+  assert.equal(choice([{ env: "b" }, { env: "a" }]), "b");
+  assert.equal(choice([{ env: "host" }, { env: "b" }]), "host");
+  assert.equal(choice([{ env: "a", parent: "1" }, { env: "b" }]), "b");
+  assert.equal(choice([{ env: "removed" }, { env: "b" }]), "b");
+  update({ envs, sessions: [] });
+  createSession({ id: "5", env: "a" });
+  createSession({ id: "6", env: "b" });
+  assert.equal(newSessionEnvironment(useApp.getState()), "b");
 });
 
 test("deleting an environment removes only its settings, services and permissions", async () => {
