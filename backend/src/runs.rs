@@ -603,16 +603,8 @@ async fn execute(
             }
             agent_variables.extend(live.git.as_ref().unwrap().variables(&git, &env, &settings));
             if starting {
-                live.repositories = repositories::attach(
-                    app,
-                    root,
-                    run,
-                    engine,
-                    &name,
-                    &env["repositories"],
-                    &ready,
-                )
-                .await?;
+                live.repositories =
+                    repositories::attach(app, root, run, engine, &name, &env, &ready).await?;
                 if !ready.try_exists()? {
                     if env["draft"] != true
                         && let Some(script) = env["afterCheckout"]

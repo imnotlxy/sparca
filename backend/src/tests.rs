@@ -860,6 +860,7 @@ async fn connected_forge_lists_default_branch_until_revoked() {
         .unwrap();
     let run = Uuid::new_v4();
     let pinned = json!({"runner":"local","repositories":repos});
+    let env = pinned.clone();
     let workspace = name.clone();
     app.db(move |db| {
         db.execute(
@@ -872,7 +873,7 @@ async fn connected_forge_lists_default_branch_until_revoked() {
     .unwrap();
     app.start(id, run, json!({"type":"user"})).await.unwrap();
     let ready = dir.path().join("ready");
-    let attach = async || repositories::attach(&app, id, run, &engine, &name, &repos, &ready).await;
+    let attach = async || repositories::attach(&app, id, run, &engine, &name, &env, &ready).await;
     let checkout = attach().await.unwrap();
     let root = &checkout[0];
     for empty in [false, true] {
@@ -927,7 +928,7 @@ async fn connected_forge_lists_default_branch_until_revoked() {
     assert_eq!(history["diff"], "");
     request(&http, "DELETE", path, Value::Null, 200).await;
     assert!(
-        repositories::trial(&app, &engine, &name, &repos)
+        repositories::trial(&app, &engine, &name, &env)
             .await
             .is_err()
     );
@@ -949,6 +950,10 @@ async fn connected_forge_lists_default_branch_until_revoked() {
         .unwrap();
     assert!(attach().await.is_err());
     engine.run(&["rm", "-ft", "0", &name]).await.unwrap();
+    engine
+        .run(&["volume", "rm", &format!("sparca-cache-{}", app.namespace)])
+        .await
+        .unwrap();
     assert!(
         !request(&http, "GET", &format!("{session}/events"), Value::Null, 200)
             .await

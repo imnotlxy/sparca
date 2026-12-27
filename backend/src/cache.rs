@@ -64,6 +64,14 @@ impl Store {
         })
     }
 
+    pub fn volume(&self) -> String {
+        format!("{}:/store", self.root)
+    }
+
+    pub fn mirrors(&self) -> String {
+        format!("/store/{}/git", self.namespace)
+    }
+
     pub async fn run(
         &self,
         engine: &Engine,
@@ -96,7 +104,7 @@ impl Store {
                 "--rm",
                 "--network=none",
                 "--volume",
-                &format!("{}:/store", self.root),
+                &self.volume(),
                 "--entrypoint",
                 "python",
                 network::HELPER,

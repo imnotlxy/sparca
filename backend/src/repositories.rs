@@ -7,7 +7,10 @@ use std::{
     collections::{HashMap, HashSet},
     process::Stdio,
 };
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+
+#[cfg(test)]
+mod tests;
 
 pub const GIT_IMAGE: &str =
     "docker.io/alpine/git@sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1";
@@ -171,7 +174,7 @@ impl Remote {
             None => req,
         }
     }
-    async fn fetch(&self, requested: &str) -> anyhow::Result<(String, String, reqwest::Response)> {
+    async fn resolve(&self, requested: &str) -> anyhow::Result<(String, String)> {
         let refs = self
             .authorize(
                 self.client
@@ -182,19 +185,29 @@ impl Remote {
             .error_for_status()?
             .bytes()
             .await?;
-        let (branch, sha) = select_branch(&refs, requested)?
-            .with_context(|| format!("Branch unavailable: {requested}"))?;
+        select_branch(&refs, requested)?.with_context(|| format!("Branch unavailable: {requested}"))
+    }
+    async fn download(
+        &self,
+        sha: &str,
+        haves: &[String],
+        pack: &mut (impl AsyncWrite + Unpin),
+    ) -> anyhow::Result<()> {
         let pkt = |s: String| format!("{:04x}{s}", s.len() + 4);
         let want = pkt(format!(
-            "want {sha} ofs-delta{}\n",
+            "want {sha} ofs-delta thin-pack{}\n",
             if sha.len() == 64 {
                 " object-format=sha256"
             } else {
                 ""
             }
         ));
-        let body = format!("{want}0000{}", pkt("done\n".into()));
-        let response = self
+        let haves: String = haves
+            .iter()
+            .map(|sha| pkt(format!("have {sha}\n")))
+            .collect();
+        let body = format!("{want}0000{haves}{}", pkt("done\n".into()));
+        let mut response = self
             .authorize(self.client.post(format!("{}/git-upload-pack", self.url)))
             .header("Content-Type", "application/x-git-upload-pack-request")
             .header("Accept", "application/x-git-upload-pack-result")
@@ -203,7 +216,88 @@ impl Remote {
             .await?
             .error_for_status()?;
         ensure!(response.status().is_success(), "Git redirects are disabled");
-        Ok((branch, sha, response))
+        let mut head = vec![];
+        let acknowledged = loop {
+            head.extend(response.chunk().await?.context("Missing Git pack")?);
+            if let Some(len) = head.get(..4) {
+                let len = usize::from_str_radix(std::str::from_utf8(len)?, 16)?;
+                if head.len() >= len {
+                    break len;
+                }
+            }
+        };
+        let acknowledgement = head.get(4..acknowledged).unwrap_or_default();
+        ensure!(
+            acknowledgement.starts_with(b"ACK ") || acknowledgement == b"NAK\n",
+            "Invalid Git acknowledgement"
+        );
+        pack.write_all(&head[acknowledged..]).await?;
+        while let Some(chunk) = response.chunk().await? {
+            pack.write_all(&chunk).await?
+        }
+        Ok(())
+    }
+    async fn checkout(
+        &self,
+        engine: &Engine,
+        container: &str,
+        store: &cache::Store,
+        requested: &str,
+        path: &str,
+    ) -> anyhow::Result<(String, String)> {
+        let (branch, sha) = self.resolve(requested).await?;
+        let mut child = git(engine, container, Some(store))
+            .args([
+                r#"
+        mkdir -p "$1"
+        mirror="$1/$2"
+        exec 9>"$mirror.lock"
+        flock 9
+        git init -q --bare --object-format="$3" "$mirror.git"
+        git -C "$mirror.git" for-each-ref --format='%(objectname)'
+        echo
+        exec >/dev/null
+        git -C "$mirror.git" index-pack --stdin --fix-thin
+        git -C "$mirror.git" update-ref "refs/heads/$4" "$5"
+        git -C "$mirror.git" -c gc.autoDetach=false gc --auto -q
+        if test -d "$7"; then rmdir "$7"; fi
+        mkdir "$7"
+        cd "$7"
+        trap 'rm -rf -- "$7"' EXIT
+        git init -q --object-format="$3" -b "$4"
+        git remote add origin "$6"
+        git fetch -q "$mirror.git" "refs/heads/$4:refs/remotes/origin/$4"
+        git reset -q --hard "$5"
+        git branch --set-upstream-to="origin/$4"
+        trap - EXIT
+    "#,
+                "checkout",
+                &store.mirrors(),
+                &environment::digest(&json!(self.url)),
+                if sha.len() == 64 { "sha256" } else { "sha1" },
+                &branch,
+                &sha,
+                &self.url,
+                path,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut mirrored = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut haves = vec![];
+        while let Some(sha) = mirrored.next_line().await?
+            && !sha.is_empty()
+        {
+            haves.push(sha);
+        }
+        let mut input = child.stdin.take().unwrap();
+        self.download(&sha, &haves, &mut input).await?;
+        drop(input);
+        ensure!(
+            child.wait().await?.success(),
+            "Failed to check out {branch}"
+        );
+        Ok((branch, sha))
     }
 }
 
@@ -239,15 +333,13 @@ fn select_branch(mut refs: &[u8], requested: &str) -> anyhow::Result<Option<(Str
     Ok(None)
 }
 
-fn git(engine: &Engine, container: &str) -> tokio::process::Command {
+fn git(engine: &Engine, container: &str, store: Option<&cache::Store>) -> tokio::process::Command {
     let mut cmd = engine.command();
+    cmd.args(["run", "--privileged", "--rm", "-i", "--network", "none"]);
+    if let Some(store) = store {
+        cmd.args(["--volume", &store.volume()]);
+    }
     cmd.args([
-        "run",
-        "--privileged",
-        "--rm",
-        "-i",
-        "--network",
-        "none",
         "--volumes-from",
         container,
         "-w",
@@ -289,7 +381,7 @@ impl Checkout {
         })
     }
     async fn run(&self, script: &str, args: &[&str]) -> anyhow::Result<Vec<u8>> {
-        let out = git(&self.engine, &self.name)
+        let out = git(&self.engine, &self.name, None)
             .arg(format!(
                 "cd \"$1\"; shift; export GIT_NO_REPLACE_OBJECTS=1; {script}"
             ))
@@ -498,56 +590,14 @@ async fn checkout(
     id: Option<Uuid>,
     engine: &Engine,
     container: &str,
+    store: &cache::Store,
     plan: CheckoutPlan,
 ) -> anyhow::Result<String> {
     let CheckoutPlan { repo, path, .. } = plan;
-    let remote = Remote::new(app, &repo).await?;
-    let (branch, sha, mut response) = remote.fetch(&repo.branch).await?;
-    let mut ack = b"0008NAK\n".as_slice();
-    let pack = loop {
-        let chunk = response.chunk().await?.context("Missing Git pack")?;
-        let n = ack.len().min(chunk.len());
-        ensure!(chunk[..n] == ack[..n], "Invalid Git acknowledgement");
-        ack = &ack[n..];
-        if ack.is_empty() {
-            break chunk.slice(n..);
-        }
-    };
-    let mut child = git(engine, container)
-        .args([
-            r#"
-        if test -d "$1"; then rmdir "$1"; fi
-        mkdir "$1"
-        cd "$1"
-        trap 'rm -rf -- "$1"' EXIT
-        git init -q --object-format="$2" -b "$3"
-        git remote add origin "$4"
-        git index-pack --stdin >/dev/null
-        git update-ref "refs/remotes/origin/$3" "$5"
-        git reset -q --hard "$5"
-        git branch --set-upstream-to="origin/$3"
-        trap - EXIT
-    "#,
-            "checkout",
-            &path,
-            if sha.len() == 64 { "sha256" } else { "sha1" },
-            &branch,
-            &remote.url,
-            &sha,
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()?;
-    let mut input = child.stdin.take().unwrap();
-    input.write_all(&pack).await?;
-    while let Some(chunk) = response.chunk().await? {
-        input.write_all(&chunk).await?
-    }
-    drop(input);
-    ensure!(
-        child.wait().await?.success(),
-        "Failed to check out {branch}"
-    );
+    let (branch, sha) = Remote::new(app, &repo)
+        .await?
+        .checkout(engine, container, store, &repo.branch, &path)
+        .await?;
     let description = format!("{path}: {branch} {sha}");
     let Some(id) = id else { return Ok(description) };
     app.db(move |db| {
@@ -567,11 +617,12 @@ pub async fn trial(
     app: &App,
     engine: &Engine,
     name: &str,
-    repos: &Value,
+    env: &Value,
 ) -> anyhow::Result<Vec<String>> {
+    let store = cache::Store::open(app, engine, env).await?;
     let mut paths = vec![];
-    for item in layout(repos, HashMap::new()).map_err(|e| anyhow::anyhow!(e.1))? {
-        paths.push(checkout(app, None, engine, name, item).await?);
+    for item in layout(&env["repositories"], HashMap::new()).map_err(|e| anyhow::anyhow!(e.1))? {
+        paths.push(checkout(app, None, engine, name, &store, item).await?);
     }
     Ok(paths)
 }
@@ -609,14 +660,15 @@ pub async fn attach(
     run: Uuid,
     engine: &Engine,
     container: &str,
-    repositories: &Value,
+    env: &Value,
     ready: &std::path::Path,
 ) -> anyhow::Result<Vec<String>> {
     let recorded = app
         .db(move |db| checkouts(db, id))
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
-    let mut plans = layout(repositories, recorded).map_err(|e| anyhow::anyhow!(e.1))?;
+    let mut plans = layout(&env["repositories"], recorded).map_err(|e| anyhow::anyhow!(e.1))?;
+    let store = cache::Store::open(app, engine, env).await?;
     verify_checkouts(engine, container, &mut plans).await?;
     if plans.iter().any(|plan| !plan.existing) && ready.try_exists()? {
         tokio::fs::remove_file(ready).await?;
@@ -635,7 +687,7 @@ pub async fn attach(
         )
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
-        let result = checkout(app, Some(id), engine, container, plan).await;
+        let result = checkout(app, Some(id), engine, container, &store, plan).await;
         failed |= result.is_err();
         let event = json!({"type":"result","id":call,"text":match &result{Ok(path)=>path.clone(),Err(e)=>e.to_string()},"error":result.is_err()});
         app.append(run, event)
