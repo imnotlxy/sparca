@@ -513,9 +513,7 @@ impl Runtime<'_> {
                 let log = self.create(&trial, &env).await?;
                 self.engine.run(&["start", &trial]).await?;
                 self.network.install(self.engine, &trial).await?;
-                let paths =
-                    repositories::trial(self.app, self.engine, &trial, &env["repositories"])
-                        .await?;
+                let paths = repositories::trial(self.app, self.engine, &trial, &env).await?;
                 let relay = git_read::Relay::start(self.app, self.engine, &trial, draft).await?;
                 let mut variables = self.variables.to_vec();
                 variables.extend(relay.variables(self.git, draft, &settings));
