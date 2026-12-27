@@ -37,6 +37,7 @@ export type Service = {
   device?: string;
   socket?: string;
   cacheRoot?: string;
+  keepGroups?: boolean;
   hostKey?: string;
   version?: string;
   builtin?: boolean;
@@ -174,6 +175,7 @@ type State = {
   containerTtlDays: number;
   idleMinutes: number;
   cacheRoot: string;
+  keepGroups: boolean;
 };
 export const mobile = matchMedia("(max-width: 760px)");
 export const useApp = create<State>(() => ({
@@ -200,6 +202,7 @@ export const useApp = create<State>(() => ({
   idleMinutes: 30,
   gitRead: "attached",
   cacheRoot: "",
+  keepGroups: false,
 }));
 export const update = useApp.setState;
 export const close = () => update({ modal: null });
@@ -287,6 +290,7 @@ const keys = [
   "containerTtlDays",
   "idleMinutes",
   "cacheRoot",
+  "keepGroups",
   "services",
   "envs",
 ] as const;

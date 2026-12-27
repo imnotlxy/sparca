@@ -313,6 +313,7 @@ function ServiceForm({ item }: { item: Service }) {
             ...service,
             socket: String(data.get("socket")),
             cacheRoot: String(data.get("cacheRoot")).trim(),
+            keepGroups: data.has("keepGroups"),
             hostKey: String(data.get("hostKey")),
           };
           const verified = await api<{ version: string; device: string }>(
@@ -388,6 +389,15 @@ function ServiceForm({ item }: { item: Service }) {
               pattern="/.*"
             />
           </label>
+          <label className="row">
+            <input
+              type="checkbox"
+              name="keepGroups"
+              defaultChecked={item.keepGroups}
+            />
+            {t("settings.keepHostGroups")}
+          </label>
+          <small>{t("settings.keepHostGroupsHelp")}</small>
           <label>
             {t("settings.rootlessPodmanSocket")}
             <input
@@ -949,6 +959,7 @@ export function Settings() {
       containerTtlDays,
       idleMinutes,
       cacheRoot,
+      keepGroups,
       gitIdentity,
       gitRead,
     } = useApp(),
@@ -1017,6 +1028,15 @@ export function Settings() {
                   onBlur={(e) => update({ cacheRoot: e.target.value.trim() })}
                 />
               </label>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={keepGroups}
+                  onChange={(e) => update({ keepGroups: e.target.checked })}
+                />
+                {t("settings.keepLocalHostGroups")}
+              </label>
+              <small>{t("settings.keepHostGroupsHelp")}</small>
               <label>
                 {t("settings.idleMinutes")}
                 <input
