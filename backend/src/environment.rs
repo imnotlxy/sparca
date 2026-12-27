@@ -182,9 +182,9 @@ pub fn validate(env: &mut Value) -> Result<()> {
 }
 
 pub fn device(env: &mut Value, settings: &Value) -> Result<()> {
-    if env["runner"] == "local" {
+    let host = if env["runner"] == "local" {
         env.as_object_mut().unwrap().remove("device");
-        env["cacheRoot"] = settings["cacheRoot"].clone();
+        settings
     } else {
         let runner = settings["services"]
             .as_array()
@@ -193,12 +193,19 @@ pub fn device(env: &mut Value, settings: &Value) -> Result<()> {
             .find(|s| s["kind"] == "runners" && s["id"] == env["runner"] && s["device"].is_string())
             .ok_or_else(|| Error::invalid("Verify the SSH device first"))?;
         env["device"] = runner["device"].clone();
-        env["cacheRoot"] = runner["cacheRoot"].clone();
-    }
-    if env["cacheRoot"].is_null() {
-        env["cacheRoot"] = json!("");
-    }
+        runner
+    };
+    env["cacheRoot"] = json!(host["cacheRoot"].as_str().unwrap_or_default());
+    env["keepGroups"] = json!(host["keepGroups"] == true);
     Ok(())
+}
+
+pub fn device_options(env: &Value) -> &'static [&'static str] {
+    if env["keepGroups"] == true {
+        &["--group-add", "keep-groups"]
+    } else {
+        &[]
+    }
 }
 
 pub fn inherit_repositories(env: &mut Value, session: &Value) {
@@ -464,6 +471,7 @@ impl Runtime<'_> {
             args.extend(variables.iter().map(String::as_str));
             self.image(name, env).await?
         };
+        args.extend(device_options(env));
         args.extend(self.network.args.iter().map(String::as_str));
         args.extend([&image, "-c", KEEP_ALIVE]);
         self.engine.run(&args).await?;
@@ -554,7 +562,7 @@ impl Runtime<'_> {
                     .operation(self.engine, "propose", &snapshot, "", &trial)
                     .await?;
                 proposal["snapshot"] = json!(snapshot);
-                for k in ["device", "cacheRoot"] {
+                for k in ["device", "cacheRoot", "keepGroups"] {
                     proposal.as_object_mut().unwrap().remove(k);
                 }
                 Ok(proposal)

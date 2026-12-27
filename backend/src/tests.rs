@@ -198,6 +198,28 @@ fn session_branches_preserve_paths_and_reuse_setup() {
     assert_ne!(image, environment::image_name(&app, &pinned));
 }
 
+#[test]
+fn containers_keep_host_groups_only_on_devices_that_opt_in() {
+    let settings = json!({"keepGroups":true,
+    "services":[
+        {"kind":"runners","id":"gpu","device":"d1","keepGroups":true},
+        {"kind":"runners","id":"plain","device":"d2"}
+    ],
+    "envs":[
+        {"id":"local","runner":"local","image":"alpine"},
+        {"id":"gpu","runner":"gpu","image":"alpine"},
+        {"id":"plain","runner":"plain","image":"alpine"}
+    ]});
+    let options = |env: &str, settings: &Value| {
+        environment::device_options(&environment::pin(&json!({"env":env}), settings).unwrap())
+    };
+    let keep = ["--group-add", "keep-groups"];
+    assert_eq!(options("local", &settings), keep);
+    assert_eq!(options("gpu", &settings), keep);
+    assert!(options("plain", &settings).is_empty());
+    assert!(options("local", &json!({"envs":settings["envs"]})).is_empty());
+}
+
 #[tokio::test]
 #[ignore = "requires rootless Podman with a Btrfs volume store"]
 async fn environment_trial_and_cache_lifecycle() {
