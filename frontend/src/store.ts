@@ -241,6 +241,19 @@ export function removeEnvironment(id: string) {
     return { envs: s.envs.filter((env) => env.id !== id), layers, services };
   });
 }
+export function newSessionEnvironment({
+  envs,
+  sessions,
+}: Pick<State, "envs" | "sessions">) {
+  return (
+    sessions.find(
+      (s) =>
+        !s.parent && (s.env === "host" || envs.some((e) => e.id === s.env)),
+    )?.env ??
+    envs[0]?.id ??
+    "new"
+  );
+}
 export function createSession(session: Session) {
   const { layers, defaultModel, lastModel } = useApp.getState();
   saveSession({

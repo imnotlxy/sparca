@@ -23,6 +23,7 @@ import {
   type Environment,
   type Credential,
   type Repository,
+  newSessionEnvironment,
 } from "./store";
 
 function useNetworks() {
@@ -431,7 +432,9 @@ export function newSession(env?: string) {
 function NewSession({ initial }: { initial?: string }) {
   const t = useT(),
     envs = useApp((s) => s.envs);
-  const [id, setId] = useState(initial || envs[0]?.id || "new");
+  const [id, setId] = useState(
+    () => initial || newSessionEnvironment(useApp.getState()),
+  );
   const [name, setName] = useState("");
   const [envName, setEnvName] = useState("");
   const [repositories, setRepositories] = useState<Repository[]>([]);
