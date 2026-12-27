@@ -44,19 +44,18 @@ test("new sessions resolve model and thinking level together without changing ol
   assert.equal(writes.at(-2).layers.a.instructions, "local");
 });
 
-test("new sessions start from the environment chosen for the latest session that can still be chosen", () => {
+test("new sessions start from the remembered environment while it can still be chosen", async () => {
   const envs = [{ id: "a" }, { id: "b" }];
-  const choice = (sessions) => newSessionEnvironment({ envs, sessions });
-  assert.equal(choice([]), "a");
-  assert.equal(newSessionEnvironment({ envs: [], sessions: [] }), "new");
-  assert.equal(choice([{ env: "b" }, { env: "a" }]), "b");
-  assert.equal(choice([{ env: "host" }, { env: "b" }]), "host");
-  assert.equal(choice([{ env: "a", parent: "1" }, { env: "b" }]), "b");
-  assert.equal(choice([{ env: "removed" }, { env: "b" }]), "b");
-  update({ envs, sessions: [] });
-  createSession({ id: "5", env: "a" });
-  createSession({ id: "6", env: "b" });
-  assert.equal(newSessionEnvironment(useApp.getState()), "b");
+  const choice = (lastEnvironment) =>
+    newSessionEnvironment({ envs, lastEnvironment });
+  assert.equal(choice(undefined), "a");
+  assert.equal(newSessionEnvironment({ envs: [] }), "new");
+  assert.equal(choice("b"), "b");
+  assert.equal(choice("host"), "host");
+  assert.equal(choice("removed"), "a");
+  update({ lastEnvironment: "b" });
+  await flush();
+  assert.equal(writes.at(-1).lastEnvironment, "b");
 });
 
 test("deleting an environment removes only its settings, services and permissions", async () => {

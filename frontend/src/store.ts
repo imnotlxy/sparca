@@ -155,6 +155,7 @@ type State = {
   syncedRevision: number;
   defaultModel?: ModelChoice;
   lastModel?: ModelChoice;
+  lastEnvironment?: string;
   detail: Detail;
   status: "login" | "loading" | "ready" | "error";
   error: string;
@@ -243,16 +244,12 @@ export function removeEnvironment(id: string) {
 }
 export function newSessionEnvironment({
   envs,
-  sessions,
-}: Pick<State, "envs" | "sessions">) {
-  return (
-    sessions.find(
-      (s) =>
-        !s.parent && (s.env === "host" || envs.some((e) => e.id === s.env)),
-    )?.env ??
-    envs[0]?.id ??
-    "new"
-  );
+  lastEnvironment,
+}: Pick<State, "envs" | "lastEnvironment">) {
+  return lastEnvironment === "host" ||
+    envs.some((e) => e.id === lastEnvironment)
+    ? lastEnvironment!
+    : (envs[0]?.id ?? "new");
 }
 export function createSession(session: Session) {
   const { layers, defaultModel, lastModel } = useApp.getState();
@@ -306,6 +303,7 @@ const keys = [
   "keepGroups",
   "services",
   "envs",
+  "lastEnvironment",
 ] as const;
 type Settings = Pick<State, (typeof keys)[number]>;
 type Versioned<T> = T & { revision: number };

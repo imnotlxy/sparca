@@ -446,6 +446,7 @@ function NewSession({ initial }: { initial?: string }) {
   const [runner, setRunner] = useState("local");
   function start(env: Environment | "host", setup = false) {
     const id = newId();
+    update({ lastEnvironment: env === "host" ? env : env.id });
     createSession({
       autoName: !name.trim(),
       name: name.trim() || t("environments.untitledSession"),
